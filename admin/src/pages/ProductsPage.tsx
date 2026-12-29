@@ -120,18 +120,20 @@ export default function ProductsPage() {
                 </tr>
               ) : (
                 products.map((p) => {
-                  const prices = p.variants.map((v) => v.price_bdt);
+                  const variants = Array.isArray(p.variants) ? p.variants : [];
+                  const images = Array.isArray(p.images) ? p.images : [];
+                  const prices = variants.map((v) => v.price_bdt);
                   const minP = prices.length ? Math.min(...prices) : p.base_price_bdt;
                   const maxP = prices.length ? Math.max(...prices) : p.base_price_bdt;
-                  const stock = p.variants.reduce((s, v) => s + v.stock, 0);
+                  const stock = variants.reduce((s, v) => s + v.stock, 0);
                   return (
                     <tr key={p.id} className="hover:bg-muted/30">
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
-                            {revealedProductIds[p.id] && p.images[0] ? (
+                            {revealedProductIds[p.id] && images[0] ? (
                               <img
-                                src={assetUrl(p.images[0])}
+                                src={assetUrl(images[0])}
                                 alt={p.name}
                                 width={44}
                                 height={44}
@@ -147,9 +149,9 @@ export default function ProductsPage() {
                             <p className="font-semibold">{p.name}</p>
                             <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
                               <span>
-                                {p.sku} · {p.variants.length} variant(s)
+                                {p.sku} · {variants.length} variant(s)
                               </span>
-                              {p.images[0] && (
+                              {images[0] && (
                                 <button
                                   type="button"
                                   onClick={() =>

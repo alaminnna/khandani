@@ -248,23 +248,96 @@ pub async fn change_password(
 // ---------------------------------------------------------------------------
 // 2. Products CRUD
 // ---------------------------------------------------------------------------
+#[derive(sqlx::FromRow)]
+struct AdminProductRow {
+    id: String,
+    name: String,
+    name_bn: String,
+    slug: String,
+    sku: String,
+    cat_name: Option<String>,
+    cat_slug: Option<String>,
+    description_en: String,
+    description_bn: String,
+    base_price_bdt: i32,
+    compare_at_price_bdt: Option<i32>,
+    unit: String,
+    featured: bool,
+    new_arrival: bool,
+    status: String,
+    images_raw: String,
+    created_at: String,
+}
+
 pub async fn list_products(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _c = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32, String)>(
-        "SELECT id, name, name_bn, slug, sku, base_price_bdt, status FROM products ORDER BY created_at DESC",
+    let rows = sqlx::query_as::<_, AdminProductRow>(
+        "SELECT p.id, p.name, p.name_bn, p.slug, p.sku, c.name AS cat_name, c.slug AS cat_slug, \
+         p.description_en, p.description_bn, p.base_price_bdt, p.compare_at_price_bdt, \
+         p.unit, p.featured, p.new_arrival, p.status, CAST(p.images_json AS CHAR) AS images_raw, \
+         CAST(p.created_at AS CHAR) AS created_at \
+         FROM products p LEFT JOIN categories c ON c.id = p.category_id \
+         ORDER BY p.created_at DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
 
+    let var_rows = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>)>(
+        "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image FROM product_variants ORDER BY price_bdt ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, name_bn, slug, sku, base_price_bdt, status)| {
-            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "base_price_bdt": base_price_bdt, "status": status })
+        .map(|r| {
+            let images: Value = serde_json::from_str(&r.images_raw).unwrap_or_else(|_| json!([]));
+            let variants: Vec<Value> = var_rows
+                .iter()
+                .filter(|v| v.1 == r.id)
+                .map(|(vid, pid, size, price_bdt, cmp, stock, vsku, img)| {
+                    json!({
+                        "id": vid,
+                        "product_id": pid,
+                        "size": size,
+                        "price_bdt": price_bdt,
+                        "compare_at_bdt": cmp,
+                        "stock": stock,
+                        "sku": vsku,
+                        "image": img,
+                    })
+                })
+                .collect();
+            json!({
+                "id": r.id,
+                "name": r.name,
+                "name_bn": r.name_bn,
+                "slug": r.slug,
+                "sku": r.sku,
+                "category": r.cat_name.unwrap_or_default(),
+                "category_slug": r.cat_slug.unwrap_or_default(),
+                "description_en": r.description_en,
+                "description_bn": r.description_bn,
+                "base_price_bdt": r.base_price_bdt,
+                "compare_at_price_bdt": r.compare_at_price_bdt,
+                "unit": r.unit,
+                "weight": 1,
+                "featured": r.featured,
+                "new_arrival": r.new_arrival,
+                "status": r.status,
+                "images": images,
+                "variants": variants,
+                "tags": [],
+                "seo_title": "",
+                "seo_description": "",
+                "created_at": r.created_at,
+            })
         })
         .collect();
     Ok(Json(json!(items)))
@@ -671,6 +744,240 @@ pub async fn get_orders(
 }
 
 // ---------------------------------------------------------------------------
+// Dashboard, Order Counts, Settings GET, Inventory, Customers (Real TiDB)
+// ---------------------------------------------------------------------------
+
+pub async fn get_dashboard(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let (today_orders, today_sales): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders WHERE DATE(created_at) = CURDATE()",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or((0, 0));
+
+    let (pending_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM orders WHERE status = 'pending'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+
+    let (delivered_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM orders WHERE status = 'delivered'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+
+    let low_rows = sqlx::query_as::<_, (String, String, String, String, i32)>(
+        "SELECT v.id, p.name, v.size, v.sku, v.stock \
+         FROM product_variants v JOIN products p ON p.id = v.product_id \
+         WHERE v.stock <= 15 ORDER BY v.stock ASC LIMIT 10",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let low_stock: Vec<Value> = low_rows
+        .into_iter()
+        .map(|(variant_id, product_name, size, sku, stock)| {
+            json!({ "variant_id": variant_id, "product_name": product_name, "size": size, "sku": sku, "stock": stock })
+        })
+        .collect();
+
+    let recent_rows = sqlx::query_as::<_, (String, String, String, String, String, i32, String)>(
+        "SELECT id, order_number, customer_name, phone, status, total, CAST(created_at AS CHAR) \
+         FROM orders ORDER BY created_at DESC LIMIT 8",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let recent_orders: Vec<Value> = recent_rows
+        .into_iter()
+        .map(|(id, order_number, customer_name, phone, status, total, created_at)| {
+            json!({
+                "id": id,
+                "order_number": order_number,
+                "customer_id": "",
+                "customer_name": customer_name,
+                "phone": phone,
+                "address": "",
+                "area": "inside_dhaka",
+                "status": status,
+                "payment_status": "unpaid",
+                "payment_method": "cod",
+                "subtotal": total,
+                "delivery_charge": 0,
+                "total": total,
+                "note": "",
+                "courier": null,
+                "consignment_id": null,
+                "tracking_code": null,
+                "items": [],
+                "timeline": [],
+                "notes": [],
+                "created_at": created_at,
+                "updated_at": created_at,
+            })
+        })
+        .collect();
+
+    let series_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT CAST(DATE(created_at) AS CHAR), CAST(COALESCE(SUM(total), 0) AS SIGNED), COUNT(*) \
+         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) \
+         GROUP BY DATE(created_at) ORDER BY DATE(created_at) ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let series_30d: Vec<Value> = series_rows
+        .into_iter()
+        .map(|(date, sales, orders)| json!({ "date": date, "sales": sales, "orders": orders }))
+        .collect();
+    let series_7d: Vec<Value> = series_30d.iter().rev().take(7).rev().cloned().collect();
+
+    Ok(Json(json!({
+        "today_orders": today_orders,
+        "today_sales": today_sales,
+        "pending_count": pending_count,
+        "delivered_count": delivered_count,
+        "series_7d": series_7d,
+        "series_30d": series_30d,
+        "top_products": [],
+        "low_stock": low_stock,
+        "courier_balances": [],
+        "recent_orders": recent_orders,
+    })))
+}
+
+pub async fn get_order_counts(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT status, COUNT(*) FROM orders GROUP BY status",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut map = serde_json::Map::new();
+    let mut all = 0i64;
+    for (status, count) in rows {
+        all += count;
+        map.insert(status, json!(count));
+    }
+    map.insert("all".to_string(), json!(all));
+    Ok(Json(Value::Object(map)))
+}
+
+pub async fn get_admin_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT site_name, site_name_bn, phone, facebook, address_bn FROM settings WHERE id = 'default' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .unwrap_or(None);
+    let (site_name, site_name_bn, phone, facebook, address_bn) = row.unwrap_or_else(|| {
+        (
+            "Khandani Foods".to_string(),
+            "খানদানী ফুডস".to_string(),
+            "+880 18 9631 5082".to_string(),
+            "https://www.facebook.com/food.khandani".to_string(),
+            "ঢাকা, বাংলাদেশ".to_string(),
+        )
+    });
+    Ok(Json(json!({
+        "site_name": site_name,
+        "site_name_bn": site_name_bn,
+        "support_phone": phone,
+        "whatsapp_number": phone,
+        "facebook": facebook,
+        "address_bn": address_bn,
+        "canonical_domain": "https://khandanifood.bd",
+    })))
+}
+
+pub async fn get_inventory(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32, i32, Option<String>)>(
+        "SELECT v.id, p.id, p.name, v.size, v.sku, v.price_bdt, v.stock, v.image \
+         FROM product_variants v JOIN products p ON p.id = v.product_id \
+         ORDER BY p.name ASC, v.price_bdt ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let out_rows: Vec<Value> = rows
+        .into_iter()
+        .map(|(variant_id, product_id, product_name, size, sku, price_bdt, stock, image)| {
+            json!({
+                "variant_id": variant_id,
+                "product_id": product_id,
+                "product_name": product_name,
+                "size": size,
+                "sku": sku,
+                "price_bdt": price_bdt,
+                "stock": stock,
+                "image": image,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "rows": out_rows, "adjustments": [] })))
+}
+
+pub async fn get_customers(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, i64, i64, String)>(
+        "SELECT phone, MAX(customer_name), MAX(address), COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED), CAST(MAX(created_at) AS CHAR) \
+         FROM orders GROUP BY phone ORDER BY MAX(created_at) DESC LIMIT 100",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(phone, name, address, order_count, total_spent_bdt, last_order_at)| {
+            json!({
+                "id": phone,
+                "name": name,
+                "phone": phone,
+                "address": address,
+                "area": "inside_dhaka",
+                "order_count": order_count,
+                "total_spent_bdt": total_spent_bdt,
+                "return_count": 0,
+                "blacklisted": false,
+                "last_order_at": last_order_at,
+            })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+// ---------------------------------------------------------------------------
 // Media Library (Backblaze B2 Native API + Zero-Egress TiDB Metadata)
 // ---------------------------------------------------------------------------
 
@@ -704,7 +1011,7 @@ pub async fn list_media(
             })
         })
         .collect();
-    Ok(Json(json!({ "items": items, "total": items.len() })))
+    Ok(Json(json!(items)))
 }
 
 #[derive(serde::Deserialize)]
