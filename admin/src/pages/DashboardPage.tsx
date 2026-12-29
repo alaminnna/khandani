@@ -75,8 +75,11 @@ export default function DashboardPage() {
     );
   }
 
-  const series = range === '7d' ? data.series_7d : data.series_30d;
-  const activeCouponsCount = coupons.filter((c) => c.active).length;
+  const series7 = Array.isArray(data.series_7d) ? data.series_7d : [];
+  const series30 = Array.isArray(data.series_30d) ? data.series_30d : [];
+  const series = range === '7d' ? series7 : series30;
+  const safeCoupons = Array.isArray(coupons) ? coupons : [];
+  const activeCouponsCount = safeCoupons.filter((c) => c.active).length;
 
   const axisColor = isDark ? '#96A89E' : '#5B625A';
   const gridColor = isDark ? '#1B3A2C' : '#E3DAC8';

@@ -5,6 +5,7 @@ import { Lock } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
 import { AdminLayout } from '@/components/AdminLayout';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Card, Skeleton } from '@/components/ui/primitives';
 
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
@@ -69,7 +70,8 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Suspense fallback={<Loader />}>
+        <ErrorBoundary>
+          <Suspense fallback={<Loader />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
@@ -94,6 +96,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
+        </ErrorBoundary>
         <Toaster position="top-right" richColors />
       </BrowserRouter>
     </QueryClientProvider>
