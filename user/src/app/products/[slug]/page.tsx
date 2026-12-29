@@ -23,14 +23,38 @@ export async function generateMetadata({
   if (!data) return { title: 'Product Not Found' };
   const { product } = data;
   const minPrice = Math.min(...product.variants.map((v) => v.price_bdt));
+  const isOil = product.slug.includes('mustard-oil') || product.category_slug.includes('mustard');
+  const keywords = isOil
+    ? [
+        'খাঁটি সরিষার তেল দাম',
+        'ঘানি ভাঙা সরিষার তেল',
+        'সরিষার তেল ১ লিটার দাম',
+        'cold pressed mustard oil price in Bangladesh',
+        'khanti ghani bhanga sorishar tel',
+        'Khandani Mustard Oil',
+      ]
+    : [
+        'প্রিমিয়াম খেজুর দাম বাংলাদেশ',
+        'খেজুর ১ কেজি দাম',
+        'dates price in Bangladesh 1kg',
+        'premium khejur online order BD',
+        'Khandani Premium Dates',
+      ];
+  const fullOgImg = product.images[0]
+    ? product.images[0].startsWith('http')
+      ? product.images[0]
+      : `${product.images[0].startsWith('/') ? '' : '/'}${product.images[0]}`
+    : undefined;
   return {
-    title: product.seo_title || `${product.name_bn} (${product.name})`,
+    title: product.seo_title || `${product.name_bn} (${product.name}) — ৳${minPrice} থেকে`,
     description: product.seo_description || product.description_bn,
+    keywords,
     alternates: { canonical: `/products/${product.slug}` },
     openGraph: {
+      url: `/products/${product.slug}`,
       title: `${product.name_bn} (${product.name}) — ৳${minPrice}`,
       description: product.seo_description || product.description_bn,
-      images: product.images[0] ? [product.images[0]] : undefined,
+      images: fullOgImg ? [fullOgImg] : undefined,
     },
   };
 }
@@ -49,22 +73,68 @@ export default async function ProductDetailPage({
 
   const { product, related } = data;
   const minPrice = Math.min(...product.variants.map((v) => v.price_bdt));
+  const maxPrice = Math.max(...product.variants.map((v) => v.price_bdt));
   const productUrl = `${settings.canonical_domain}/products/${product.slug}`;
+  const normalizedImages = product.images.map((i) =>
+    i.startsWith('http')
+      ? i
+      : `${settings.canonical_domain}${i.startsWith('/') ? '' : '/'}${i}`
+  );
 
   const productSchema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.name,
-    image: product.images.map((i) => `${settings.canonical_domain}${i}`),
+    alternateName: product.name_bn,
+    image: normalizedImages,
     description: product.description_en,
     sku: product.sku,
+    category: product.category,
     brand: { '@type': 'Brand', name: 'Khandani Foods' },
     offers: {
-      '@type': 'Offer',
+      '@type': 'AggregateOffer',
       url: productUrl,
       priceCurrency: 'BDT',
-      price: minPrice,
-      availability: 'https://schema.org/InStock',
+      lowPrice: minPrice,
+      highPrice: maxPrice,
+      offerCount: product.variants.length,
+      availability: product.variants.some((v) => v.stock > 0)
+        ? 'https://schema.org/InStock'
+        : 'https://schema.org/OutOfStock',
+      offers: product.variants.map((v) => ({
+        '@type': 'Offer',
+        name: `${product.name} — ${v.size}`,
+        sku: v.sku,
+        url: productUrl,
+        priceCurrency: 'BDT',
+        price: v.price_bdt,
+        itemCondition: 'https://schema.org/NewCondition',
+        availability:
+          v.stock > 0
+            ? 'https://schema.org/InStock'
+            : 'https://schema.org/OutOfStock',
+        seller: { '@type': 'Organization', name: 'Khandani Foods' },
+        shippingDetails: {
+          '@type': 'OfferShippingDetails',
+          shippingRate: {
+            '@type': 'MonetaryAmount',
+            value: settings.delivery_charge_inside_dhaka_bdt,
+            currency: 'BDT',
+          },
+          shippingDestination: {
+            '@type': 'DefinedRegion',
+            addressCountry: 'BD',
+          },
+        },
+        hasMerchantReturnPolicy: {
+          '@type': 'MerchantReturnPolicy',
+          applicableCountry: 'BD',
+          returnPolicyCategory:
+            'https://schema.org/MerchantReturnFiniteReturnWindow',
+          merchantReturnDays: 1,
+          returnMethod: 'https://schema.org/ReturnByMail',
+        },
+      })),
     },
   };
 

@@ -48,6 +48,16 @@ export async function generateMetadata(): Promise<Metadata> {
       template: `%s | ${settings.site_name}`,
     },
     description: settings.seo_description_bn,
+    keywords: [
+      'খানদানী ফুডস',
+      'Khandani Foods',
+      'খাঁটি সরিষার তেল দাম',
+      'ঘানি ভাঙা সরিষার তেল ঢাকা',
+      'mustard oil price in Bangladesh',
+      'প্রিমিয়াম খেজুর দাম বাংলাদেশ',
+      'dates price in Bangladesh 1kg',
+      'cash on delivery organic food BD',
+    ],
     openGraph: {
       type: 'website',
       url: baseUrl,
@@ -86,6 +96,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       ? settings.logo
       : `${settings.canonical_domain}${settings.logo.startsWith('/') ? '' : '/'}${settings.logo}`,
     telephone: settings.support_phone,
+    areaServed: 'BD',
+    address: {
+      '@type': 'PostalAddress',
+      addressLocality: 'Dhaka',
+      addressCountry: 'BD',
+    },
+    contactPoint: {
+      '@type': 'ContactPoint',
+      telephone: settings.support_phone,
+      contactType: 'customer service',
+      areaServed: 'BD',
+      availableLanguage: ['bn', 'en'],
+    },
     sameAs: [settings.facebook].filter(Boolean),
   };
 
