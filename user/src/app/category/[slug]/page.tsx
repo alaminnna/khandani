@@ -18,13 +18,43 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const categories = await getCategories();
+  const [categories, products] = await Promise.all([
+    getCategories(),
+    getActiveProducts({ category: slug }),
+  ]);
   const cat = categories.find((c) => c.slug === slug);
   if (!cat) return { title: 'Category Not Found' };
+
+  const isEmpty = products.length === 0;
+  const keywords =
+    slug === 'mustard-oil'
+      ? [
+          'খাঁটি সরিষার তেল দাম',
+          'ঘানি ভাঙা সরিষার তেল',
+          'সরিষার তেল ঢাকা',
+          'cold pressed mustard oil Bangladesh',
+          'sorishar tel price BD',
+        ]
+      : slug === 'dates'
+        ? [
+            'প্রিমিয়াম খেজুর দাম বাংলাদেশ',
+            'খেজুর ১ কেজি দাম',
+            'dates price in Bangladesh',
+            'premium khejur online BD',
+          ]
+        : [cat.name_bn, cat.name, 'Khandani Foods', 'খানদানী ফুডস'];
+
   return {
-    title: `${cat.name_bn} (${cat.name})`,
-    description: `${cat.name_bn} — খাঁটি ও প্রাকৃতিক পণ্য সারাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করুন।`,
+    title: `${cat.name_bn} (${cat.name}) — খাঁটি ও প্রাকৃতিক`,
+    description: `${cat.name_bn} (${cat.name}) — খাঁটি ও প্রাকৃতিক পণ্য সারা বাংলাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করুন।`,
+    keywords,
     alternates: { canonical: `/category/${cat.slug}` },
+    robots: isEmpty ? { index: false, follow: true } : undefined,
+    openGraph: {
+      url: `/category/${cat.slug}`,
+      title: `${cat.name_bn} (${cat.name}) — খানদানী ফুডস`,
+      description: `${cat.name_bn} — খাঁটি ও প্রাকৃতিক পণ্য সারা বাংলাদেশে ক্যাশ অন ডেলিভারি।`,
+    },
   };
 }
 

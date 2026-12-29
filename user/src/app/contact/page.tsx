@@ -4,9 +4,20 @@ import { getPublicSettings } from '@/lib/api-server';
 import { Bi, DocsHeader, DocsSection } from '@/components/DocsPageShell';
 
 export const metadata: Metadata = {
-  title: 'যোগাযোগ (Contact Us)',
-  description: 'অর্ডার, ডেলিভারি বা যেকোনো তথ্যের জন্য খানদানী ফুডসের সাথে সরাসরি যোগাযোগ করুন।',
+  title: 'যোগাযোগ (Contact Us) — খানদানী ফুডস',
+  description: 'অর্ডার, ডেলিভারি বা যেকোনো তথ্যের জন্য খানদানী ফুডসের হটলাইন +880 18 9631 5082 নম্বরে সরাসরি যোগাযোগ করুন।',
+  keywords: [
+    'Khandani Foods contact',
+    'খানদানী ফুডস যোগাযোগ',
+    'খানদানী ফুডস ফোন নম্বর',
+    'order mustard oil Dhaka phone',
+  ],
   alternates: { canonical: '/contact' },
+  openGraph: {
+    url: '/contact',
+    title: 'যোগাযোগ — খানদানী ফুডস',
+    description: 'হটলাইন +880 18 9631 5082 · সকাল ১০টা – রাত ১০টা (প্রতিদিন)।',
+  },
 };
 
 export default async function ContactPage() {

@@ -4,9 +4,20 @@ import Link from 'next/link';
 import { Bi, DocsHeader, DocsSection } from '@/components/DocsPageShell';
 
 export const metadata: Metadata = {
-  title: 'আমাদের সম্পর্কে (About Us)',
-  description: 'খানদানী ফুডস — ঐতিহ্যবাহী ঘানি ভাঙা খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর।',
+  title: 'আমাদের সম্পর্কে (About Us) — খানদানী ফুডস',
+  description: 'খানদানী ফুডস — ঐতিহ্যবাহী ঘানি ভাঙা খাঁটি সরিষার তেল ও বাছাইকৃত প্রিমিয়াম খেজুরের বিশ্বস্ত বাংলাদেশি ব্র্যান্ড।',
+  keywords: [
+    'খানদানী ফুডস',
+    'Khandani Foods Bangladesh',
+    'about Khandani Foods',
+    'খাঁটি খাবার ব্র্যান্ড বাংলাদেশ',
+  ],
   alternates: { canonical: '/about' },
+  openGraph: {
+    url: '/about',
+    title: 'আমাদের সম্পর্কে — খানদানী ফুডস',
+    description: 'ভেজালমুক্ত খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — ঢাকা থেকে সারা বাংলাদেশে।',
+  },
 };
 
 export default function AboutPage() {

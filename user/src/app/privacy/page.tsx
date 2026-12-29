@@ -3,9 +3,19 @@ import { getPublicSettings } from '@/lib/api-server';
 import { Bi, DocsHeader, DocsSection } from '@/components/DocsPageShell';
 
 export const metadata: Metadata = {
-  title: 'প্রাইভেসি পলিসি (Privacy Policy)',
-  description: 'খানদানী ফুডস গ্রাহকের ব্যক্তিগত তথ্য সুরক্ষা ও গোপনীয়তা নীতিমালা।',
+  title: 'প্রাইভেসি পলিসি (Privacy Policy) — খানদানী ফুডস',
+  description: 'খানদানী ফুডস গ্রাহকের ব্যক্তিগত তথ্য সুরক্ষা, কুকিজ, অর্ডার ডেটা ও গোপনীয়তা নীতিমালা।',
+  keywords: [
+    'Khandani Foods privacy policy',
+    'খানদানী ফুডস প্রাইভেসি পলিসি',
+    'তথ্য সুরক্ষা নীতিমালা',
+  ],
   alternates: { canonical: '/privacy' },
+  openGraph: {
+    url: '/privacy',
+    title: 'প্রাইভেসি পলিসি — খানদানী ফুডস',
+    description: 'আমরা কখনোই গ্রাহকের ব্যক্তিগত তথ্য তৃতীয় পক্ষের কাছে বিক্রি বা ভাড়া দিই না।',
+  },
 };
 
 export default async function PrivacyPage() {
