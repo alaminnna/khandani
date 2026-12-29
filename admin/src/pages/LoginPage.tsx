@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Loader2, Lock, Mail } from 'lucide-react';
 import { toast } from 'sonner';
-import { adminApi } from '@/lib/api';
+import { adminApi, USE_MOCKS } from '@/lib/api';
 import { assetUrl } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { Button } from '@/components/ui/button';
@@ -11,8 +11,8 @@ import { Card, Input, Label } from '@/components/ui/primitives';
 export default function LoginPage() {
   const navigate = useNavigate();
   const login = useAuthStore((s) => s.login);
-  const [email, setEmail] = useState('owner@khandanifood.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState(USE_MOCKS ? 'owner@khandanifood.com' : '');
+  const [password, setPassword] = useState(USE_MOCKS ? 'admin123' : '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -37,7 +37,7 @@ export default function LoginPage() {
       <Card className="w-full max-w-md p-8">
         <div className="text-center">
           <img
-            src={assetUrl('images/khandani-logo.png')}
+            src={assetUrl('images/khandani-logo.webp')}
             alt="Khandani Foods"
             width={64}
             height={64}
@@ -57,6 +57,8 @@ export default function LoginPage() {
               <Input
                 id="login-email"
                 type="email"
+                placeholder="owner@khandanifood.bd"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="pl-9"
@@ -92,11 +94,13 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        <div className="mt-6 rounded-lg bg-muted/70 p-3 text-[11px] text-muted-foreground space-y-1">
-          <p className="font-semibold text-foreground">Mock Auth Accounts (VITE_USE_MOCKS=true)</p>
-          <p>Owner (full access): <code>owner@khandanifood.com</code> / any 4+ char password</p>
-          <p>Staff (no settings): <code>staff@khandanifood.com</code> / any 4+ char password</p>
-        </div>
+        {USE_MOCKS && (
+          <div className="mt-6 rounded-lg bg-muted/70 p-3 text-[11px] text-muted-foreground space-y-1">
+            <p className="font-semibold text-foreground">Mock Auth Accounts (VITE_USE_MOCKS=true)</p>
+            <p>Owner (full access): <code>owner@khandanifood.com</code> / any 4+ char password</p>
+            <p>Staff (no settings): <code>staff@khandanifood.com</code> / any 4+ char password</p>
+          </div>
+        )}
       </Card>
     </div>
   );

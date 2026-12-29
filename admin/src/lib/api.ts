@@ -25,8 +25,10 @@ import type {
 import { mockRequest } from '@/mocks/handler';
 import { useAuthStore } from '@/stores/authStore';
 
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
-const USE_MOCKS = String(import.meta.env.VITE_USE_MOCKS ?? 'true') === 'true';
+export const BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+).replace(/\/+$/, '');
+export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === 'true';
 
 export class ApiError extends Error {
   code: string;
