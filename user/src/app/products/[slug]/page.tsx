@@ -26,9 +26,13 @@ export async function generateMetadata({
   const isOil = product.slug.includes('mustard-oil') || product.category_slug.includes('mustard');
   const keywords = isOil
     ? [
+        'সরিষার তেল',
         'খাঁটি সরিষার তেল দাম',
         'ঘানি ভাঙা সরিষার তেল',
         'সরিষার তেল ১ লিটার দাম',
+        'sorisar tel',
+        'sorisar tel dam',
+        'khanti sorisar tel',
         'cold pressed mustard oil price in Bangladesh',
         'khanti ghani bhanga sorishar tel',
         'Khandani Mustard Oil',

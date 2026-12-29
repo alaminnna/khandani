@@ -29,11 +29,18 @@ export async function generateMetadata({
   const keywords =
     slug === 'mustard-oil'
       ? [
+          'সরিষার তেল',
+          'খাঁটি সরিষার তেল',
           'খাঁটি সরিষার তেল দাম',
           'ঘানি ভাঙা সরিষার তেল',
+          'সরিষার তেল ১ লিটার দাম',
           'সরিষার তেল ঢাকা',
+          'sorisar tel',
+          'sorishar tel',
+          'sorisar tel dam',
+          'khanti sorisar tel',
           'cold pressed mustard oil Bangladesh',
-          'sorishar tel price BD',
+          'mustard oil price in Bangladesh',
         ]
       : slug === 'dates'
         ? [
@@ -105,6 +112,88 @@ export default async function CategoryPage({
             অন্যান্য পণ্য দেখুন
           </Link>
         </div>
+      )}
+
+      {slug === 'mustard-oil' && (
+        <section className="mt-12 space-y-6 rounded-3xl border border-border bg-card p-6 sm:p-8 font-bn">
+          <div className="space-y-2">
+            <h2 className="text-xl sm:text-2xl font-bold text-foreground">
+              খাঁটি ঘানি ভাঙা সরিষার তেল — দাম ও পরিচিতি (Sorishar Tel Price in BD)
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              খানদানী ফুডসের <strong>ঘানি ভাঙা খাঁটি সরিষার তেল</strong> বাছাইকৃত দেশি সরিষা থেকে
+              ঐতিহ্যবাহী ঠান্ডা চাপে (cold-pressed) তৈরি করা হয়। কোনো কেমিক্যাল বা কৃত্রিম ঝাঁজ
+              মেশানো হয় না, তাই প্রাকৃতিক ঘ্রাণ, রঙ ও আসল ঝাঁজ অটুট থাকে। ঢাকার ভিতরে ও সারা
+              বাংলাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন।
+            </p>
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="w-full text-xs sm:text-sm">
+              <thead className="bg-muted/60 text-left">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">সাইজ (Size)</th>
+                  <th className="px-3 py-2 font-semibold">অফার দাম</th>
+                  <th className="px-3 py-2 font-semibold">রেগুলার দাম</th>
+                  <th className="px-3 py-2 font-semibold">অর্ডার</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border tabular-nums">
+                <tr>
+                  <td className="px-3 py-2 font-medium">1L (১ লিটার)</td>
+                  <td className="px-3 py-2 font-bold text-foreground">৳300</td>
+                  <td className="px-3 py-2 text-muted-foreground line-through">৳340</td>
+                  <td className="px-3 py-2">
+                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                      অর্ডার করুন
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-medium">2L (২ লিটার)</td>
+                  <td className="px-3 py-2 font-bold text-foreground">৳600</td>
+                  <td className="px-3 py-2 text-muted-foreground line-through">৳680</td>
+                  <td className="px-3 py-2">
+                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                      অর্ডার করুন
+                    </Link>
+                  </td>
+                </tr>
+                <tr>
+                  <td className="px-3 py-2 font-medium">5L (৫ লিটার ফ্যামিলি প্যাক)</td>
+                  <td className="px-3 py-2 font-bold text-foreground">৳1,450</td>
+                  <td className="px-3 py-2 text-muted-foreground line-through">৳1,700</td>
+                  <td className="px-3 py-2">
+                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                      অর্ডার করুন
+                    </Link>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-2xl border border-border bg-background/60 p-4 space-y-1">
+              <h3 className="text-sm font-bold text-foreground">
+                খাঁটি সরিষার তেল কীভাবে চিনবেন?
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                খাঁটি ঘানি ভাঙা সরিষার তেলে স্বাভাবিক ও তীব্র প্রাকৃতিক ঝাঁজ থাকে, তেল গাঢ় সোনালি
+                হয় এবং ঠান্ডা আবহাওয়ায় জমে না। রান্নার সময় ও ভর্তায় এর আসল ঘ্রাণ আলাদা করে বোঝা যায়।
+              </p>
+            </div>
+            <div className="rounded-2xl border border-border bg-background/60 p-4 space-y-1">
+              <h3 className="text-sm font-bold text-foreground">
+                সরিষার তেল কীভাবে সংরক্ষণ করবেন?
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                সরাসরি রোদ থেকে দূরে, শুষ্ক ও ঠান্ডা জায়গায় ঢাকনা ভালোভাবে আটকে রাখুন। এতে তেলের
+                প্রাকৃতিক ঝাঁজ ও ঘ্রাণ দীর্ঘদিন অটুট থাকে।
+              </p>
+            </div>
+          </div>
+        </section>
       )}
     </div>
   );
