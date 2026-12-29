@@ -1,0 +1,1265 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  Minus,
+  Plus,
+  Search,
+  ShieldCheck,
+  Tag,
+  Truck,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import type { DeliveryArea, Product, PublicSettings } from '@/lib/types';
+import { createOrder, validateCoupon } from '@/lib/api-client';
+import { assetUrl, cn, formatBdt, isValidBdPhone } from '@/lib/utils';
+import {
+  calculateDeliveryQuote,
+  estimateVariantWeightKg,
+  type DeliveryZoneId,
+} from '@/lib/delivery';
+import {
+  loadBdDistricts,
+  loadBdDivisions,
+  loadBdUpazilas,
+  resolveZoneFromGeo,
+  type BdDistrict,
+  type BdDivision,
+  type BdUpazila,
+} from '@/lib/geo-loader';
+import { useCartStore } from '@/stores/cartStore';
+import { useLangStore } from '@/stores/langStore';
+import { trackEvent } from '@/lib/tracking';
+import {
+  AnimatedReceiptPrinter,
+  type ReceiptSnapshot,
+} from '@/components/AnimatedReceiptPrinter';
+
+interface SelectedLocation {
+  label_bn: string;
+  label_en: string;
+  zone: DeliveryZoneId;
+  division_id?: string;
+  district_id?: string;
+  upazila_id?: string;
+  district_name?: string;
+  upazila_name?: string;
+}
+
+const SAVED_AREA_KEY = 'kf_selected_area_v2';
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getZoneEta(zone: DeliveryZoneId, isEn: boolean): string {
+  if (zone === 'inside_dhaka') return isEn ? '24 hours' : '২৪ ঘণ্টা';
+  if (zone === 'dhaka_suburb') return isEn ? '24–48 hours' : '২৪–৪৮ ঘণ্টা';
+  return isEn ? '48–72 hours' : '৪৮–৭২ ঘণ্টা';
+}
+
+function requestLocation(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('NOT_SUPPORTED'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 10000,
+      maximumAge: 60000,
+    });
+  });
+}
+
+export function SimpleOrderClient({
+  products,
+  settings,
+}: {
+  products: Product[];
+  settings: PublicSettings;
+}) {
+  const lang = useLangStore((s) => s.lang);
+  const isEn = lang === 'en';
+  const sp = useSearchParams();
+  const directSlug = sp.get('product');
+  const directVariantParam = sp.get('variant');
+  const { items: cartItems, clearCart } = useCartStore();
+
+  const directProduct = directSlug ? products.find((p) => p.slug === directSlug) || null : null;
+  const [selectedVariantId, setSelectedVariantId] = useState(directVariantParam || '');
+  const [qty, setQty] = useState(1);
+
+  useEffect(() => {
+    if (directProduct) {
+      const found = directProduct.variants.find((v) => v.id === directVariantParam);
+      setSelectedVariantId(found?.id || directProduct.variants[0]?.id || '');
+    }
+  }, [directProduct, directVariantParam]);
+
+  const directVariant = directProduct
+    ? directProduct.variants.find((v) => v.id === selectedVariantId) ?? directProduct.variants[0]
+    : null;
+  const isDirect = Boolean(directProduct && directVariant);
+
+  const lines = isDirect
+    ? [
+        {
+          variant_id: directVariant!.id,
+          product_id: directProduct!.id,
+          name: directProduct!.name,
+          name_bn: directProduct!.name_bn,
+          size: directVariant!.size,
+          price_bdt: directVariant!.price_bdt,
+          image: directVariant!.image || directProduct!.images[0] || '',
+          qty,
+        },
+      ]
+    : cartItems;
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+
+  // Inline bangladesh-geocode state (NO modal)
+  const [divisions, setDivisions] = useState<BdDivision[]>([]);
+  const [districts, setDistricts] = useState<BdDistrict[]>([]);
+  const [upazilas, setUpazilas] = useState<BdUpazila[]>([]);
+  const [geoLoaded, setGeoLoaded] = useState(false);
+
+  const [selectedDivisionId, setSelectedDivisionId] = useState('');
+  const [selectedDistrictId, setSelectedDistrictId] = useState('');
+  const [selectedUpazilaId, setSelectedUpazilaId] = useState('');
+  const [selectedLocation, setSelectedLocation] = useState<SelectedLocation | null>(null);
+  const [area, setArea] = useState<DeliveryArea | null>(null);
+  const [areaSource, setAreaSource] = useState<'saved' | 'ip' | 'gps' | 'manual' | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [divisionSelected, setDivisionSelected] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoHint, setGeoHint] = useState('');
+  const [geoError, setGeoError] = useState('');
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [printedReceipt, setPrintedReceipt] = useState<ReceiptSnapshot | null>(null);
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [couponErr, setCouponErr] = useState('');
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null);
+
+  // Close search dropdown when clicking outside
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  // Load bangladesh-geocode JSONs (cached in memory)
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadBdDivisions(), loadBdDistricts(), loadBdUpazilas()])
+      .then(([div, dist, upa]) => {
+        if (!active) return;
+        setDivisions(div);
+        setDistricts(dist);
+        setUpazilas(upa);
+        setGeoLoaded(true);
+
+        // Priority 1: saved area from localStorage
+        let restored = false;
+        try {
+          const raw = localStorage.getItem(SAVED_AREA_KEY);
+          if (raw) {
+            const saved = JSON.parse(raw) as SelectedLocation;
+            if (saved && saved.zone && saved.district_id) {
+              setSelectedDivisionId(saved.division_id || '');
+              setSelectedDistrictId(saved.district_id || '');
+              setSelectedUpazilaId(saved.upazila_id || '');
+              setSelectedLocation(saved);
+              setArea(saved.zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka');
+              setAreaSource('saved');
+              restored = true;
+            }
+          }
+        } catch {
+          // ignore storage error
+        }
+
+        // If no saved area, pre-filter Dhaka division list only (do NOT assume inside Dhaka charge yet)
+        if (!restored) {
+          const dhakaDiv = div.find((x) => x.name.toLowerCase() === 'dhaka');
+          if (dhakaDiv) setSelectedDivisionId(dhakaDiv.id);
+
+          // Priority 2: async non-blocking IP suggestion
+          fetch('/api/geo/ip')
+            .then((r) => r.json())
+            .then((data: { ok?: boolean; city?: string }) => {
+              if (!active || !data?.ok || !data.city) return;
+              const q = data.city.trim().toLowerCase();
+              const matchedDist = dist.find(
+                (d) => d.name.toLowerCase() === q || d.name.toLowerCase().includes(q)
+              );
+              if (!matchedDist) return;
+              const zone = resolveZoneFromGeo(matchedDist.name);
+              const loc: SelectedLocation = {
+                label_bn: matchedDist.bn_name,
+                label_en: matchedDist.name,
+                zone,
+                division_id: matchedDist.division_id,
+                district_id: matchedDist.id,
+                district_name: matchedDist.name,
+              };
+              setSelectedDivisionId(matchedDist.division_id);
+              setSelectedDistrictId(matchedDist.id);
+              setSelectedUpazilaId('');
+              setSelectedLocation((prev) => prev || loc);
+              setArea((prev) => prev || (zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka'));
+              setAreaSource((prev) => prev || 'ip');
+            })
+            .catch(() => {
+              // Silent skip on timeout/local IP
+            });
+        }
+      })
+      .catch(() => {
+        if (active) setGeoLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistArea = (loc: SelectedLocation) => {
+    try {
+      localStorage.setItem(SAVED_AREA_KEY, JSON.stringify(loc));
+    } catch {
+      // ignore
+    }
+  };
+
+  const applyLocation = (loc: SelectedLocation, source: 'gps' | 'manual') => {
+    if (loc.division_id) setSelectedDivisionId(loc.division_id);
+    if (loc.district_id !== undefined) setSelectedDistrictId(loc.district_id);
+    setSelectedUpazilaId(loc.upazila_id || '');
+    setSelectedLocation(loc);
+    setArea(loc.zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka');
+    setAreaSource(source);
+    setErrors((p) => ({ ...p, area: '' }));
+    persistArea(loc);
+  };
+
+  const districtMap = useMemo(() => new Map(districts.map((d) => [d.id, d])), [districts]);
+
+  const filteredDistricts = useMemo(
+    () => (selectedDivisionId ? districts.filter((d) => d.division_id === selectedDivisionId) : districts),
+    [districts, selectedDivisionId]
+  );
+
+  const filteredUpazilas = useMemo(
+    () => (selectedDistrictId ? upazilas.filter((u) => u.district_id === selectedDistrictId) : []),
+    [upazilas, selectedDistrictId]
+  );
+
+  const searchResults = useMemo(() => {
+    const raw = searchQuery.trim();
+    const q = raw.toLowerCase();
+    if (q.length < 2) return [];
+    const out: SelectedLocation[] = [];
+
+    for (const d of districts) {
+      if (d.name.toLowerCase().includes(q) || d.bn_name.includes(raw)) {
+        out.push({
+          label_bn: d.bn_name,
+          label_en: d.name,
+          zone: resolveZoneFromGeo(d.name),
+          division_id: d.division_id,
+          district_id: d.id,
+          district_name: d.name,
+        });
+      }
+      if (out.length >= 6) break;
+    }
+
+    for (const u of upazilas) {
+      if (out.length >= 14) break;
+      if (u.name.toLowerCase().includes(q) || u.bn_name.includes(raw)) {
+        const d = districtMap.get(u.district_id);
+        if (!d) continue;
+        out.push({
+          label_bn: `${u.bn_name}, ${d.bn_name}`,
+          label_en: `${u.name}, ${d.name}`,
+          zone: resolveZoneFromGeo(d.name, u.name),
+          division_id: d.division_id,
+          district_id: d.id,
+          upazila_id: u.id,
+          district_name: d.name,
+          upazila_name: u.name,
+        });
+      }
+    }
+    return out;
+  }, [searchQuery, districts, upazilas, districtMap]);
+
+  const handleUseGps = async () => {
+    setLocating(true);
+    setGeoHint('');
+    setGeoError('');
+    try {
+      const pos = await requestLocation();
+      const { latitude, longitude } = pos.coords;
+      const [dList, uList] = await Promise.all([
+        districts.length ? Promise.resolve(districts) : loadBdDistricts(),
+        upazilas.length ? Promise.resolve(upazilas) : loadBdUpazilas(),
+      ]);
+
+      let bestDist: BdDistrict | null = null;
+      let minDist = Infinity;
+      for (const d of dList) {
+        const dLat = parseFloat(d.lat);
+        const dLon = parseFloat(d.lon);
+        if (Number.isNaN(dLat) || Number.isNaN(dLon)) continue;
+        const km = haversineKm(latitude, longitude, dLat, dLon);
+        if (km < minDist) {
+          minDist = km;
+          bestDist = d;
+        }
+      }
+
+      if (!bestDist) {
+        setGeoError(
+          isEn
+            ? 'Could not match your coordinates. Please select your district manually.'
+            : 'আপনার লোকেশন থেকে জেলা শনাক্ত করা যায়নি। নিচে থেকে ম্যানুয়ালি বাছাই করুন।'
+        );
+        return;
+      }
+
+      // Try matching nearest upazila inside detected district if coordinates exist
+      let bestUpa: BdUpazila | null = null;
+      let minUpaKm = Infinity;
+      for (const u of uList) {
+        if (u.district_id !== bestDist.id || !u.lat || !u.lon) continue;
+        const uLat = parseFloat(u.lat);
+        const uLon = parseFloat(u.lon);
+        if (Number.isNaN(uLat) || Number.isNaN(uLon)) continue;
+        const km = haversineKm(latitude, longitude, uLat, uLon);
+        if (km < minUpaKm) {
+          minUpaKm = km;
+          bestUpa = u;
+        }
+      }
+
+      const zone = resolveZoneFromGeo(bestDist.name, bestUpa?.name);
+      const loc: SelectedLocation = bestUpa
+        ? {
+            label_bn: `${bestUpa.bn_name}, ${bestDist.bn_name}`,
+            label_en: `${bestUpa.name}, ${bestDist.name}`,
+            zone,
+            division_id: bestDist.division_id,
+            district_id: bestDist.id,
+            upazila_id: bestUpa.id,
+            district_name: bestDist.name,
+            upazila_name: bestUpa.name,
+          }
+        : {
+            label_bn: bestDist.bn_name,
+            label_en: bestDist.name,
+            zone,
+            division_id: bestDist.division_id,
+            district_id: bestDist.id,
+            district_name: bestDist.name,
+          };
+
+      applyLocation(loc, 'gps');
+      setGeoHint(
+        isEn
+          ? `Location detected: ${loc.label_en}`
+          : `লোকেশন শনাক্ত হয়েছে: ${loc.label_bn}`
+      );
+    } catch (err) {
+      const code = (err as GeolocationPositionError)?.code;
+      const msg = (err as Error)?.message;
+      if (msg === 'NOT_SUPPORTED') {
+        setGeoError(
+          isEn
+            ? 'Your browser does not support GPS location. Please choose your area below.'
+            : 'আপনার ব্রাউজারে লোকেশন সুবিধা নেই। নিচে থেকে এলাকা বাছাই করুন।'
+        );
+      } else if (code === 1) {
+        setGeoError(
+          isEn
+            ? 'Location permission denied — please search or pick your division/district below.'
+            : 'লোকেশন অনুমতি পাওয়া যায়নি — নিচে এলাকা সার্চ বা বিভাগ/জেলা বাছাই করুন।'
+        );
+      } else {
+        setGeoError(
+          isEn
+            ? 'Could not detect location right now. Please select your area manually.'
+            : 'এই মুহূর্তে লোকেশন পাওয়া যায়নি। নিচে থেকে এলাকা বাছাই করুন।'
+        );
+      }
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const subtotal = lines.reduce((s, i) => s + i.price_bdt * i.qty, 0);
+  const rawWeightKg = lines.reduce((s, i) => s + estimateVariantWeightKg(i.size) * i.qty, 0);
+  const activeZoneId: DeliveryZoneId | null = selectedLocation ? selectedLocation.zone : null;
+  const quote = activeZoneId ? calculateDeliveryQuote(activeZoneId, rawWeightKg, subtotal) : null;
+  const isFree = quote
+    ? quote.is_free
+    : settings.free_delivery_threshold_bdt > 0 && subtotal >= settings.free_delivery_threshold_bdt;
+  const delivery = quote ? quote.customer_charge : 0;
+  const discount = appliedCoupon?.discount ?? 0;
+  const total = Math.max(0, subtotal - discount) + delivery;
+
+  const handleApplyCoupon = async () => {
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
+      setCouponErr(isEn ? 'Enter a coupon code' : 'কুপন কোড লিখুন');
+      return;
+    }
+    setApplyingCoupon(true);
+    setCouponErr('');
+    try {
+      const res = await validateCoupon(code, subtotal);
+      if (res.valid) {
+        setAppliedCoupon({ code: res.code, discount: res.discount_bdt });
+        toast.success(isEn ? `Applied ${res.code}` : `${res.code} কুপন প্রয়োগ হয়েছে`);
+      } else {
+        setAppliedCoupon(null);
+        setCouponErr(res.message || (isEn ? 'Invalid coupon code' : 'ভুল কুপন কোড বা মেয়াদ শেষ'));
+      }
+    } catch {
+      setCouponErr(isEn ? 'Could not validate coupon' : 'কুপন যাচাই করা যায়নি');
+    } finally {
+      setApplyingCoupon(false);
+    }
+  };
+  const remainingForFree =
+    settings.free_delivery_threshold_bdt > 0 && subtotal < settings.free_delivery_threshold_bdt
+      ? settings.free_delivery_threshold_bdt - subtotal
+      : 0;
+
+  useEffect(() => {
+    if (lines.length > 0) {
+      trackEvent({ event_name: 'InitiateCheckout', value: subtotal });
+    }
+  }, [lines.length]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: Record<string, string> = {};
+    if (!name.trim()) next.name = isEn ? 'Please enter your name' : 'আপনার নাম লিখুন';
+    if (!isValidBdPhone(phone))
+      next.phone = isEn
+        ? 'Enter a valid 11-digit BD mobile number (01XXXXXXXXX)'
+        : 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01XXXXXXXXX)';
+    if (!selectedLocation || !area)
+      next.area = isEn
+        ? 'Please select your delivery area (Division & District)'
+        : 'ডেলিভারি এলাকা বেছে নিন (বিভাগ ও জেলা)';
+    if (address.trim().length < 6)
+      next.address = isEn
+        ? 'Enter full address (House, Road, Area)'
+        : 'সম্পূর্ণ ঠিকানা লিখুন (বাসা, রোড, এলাকা)';
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      const firstId = next.name
+        ? 'ord-name'
+        : next.phone
+        ? 'ord-phone'
+        : next.area
+        ? 'ord-division'
+        : 'ord-address';
+      document.getElementById(firstId)?.focus();
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const fullAddress = `${address.trim()} (${selectedLocation!.label_bn})`;
+      const res = await createOrder({
+        customer_name: name.trim(),
+        phone,
+        address: fullAddress,
+        area: area!,
+        payment_method: 'cod',
+        coupon_code: appliedCoupon?.code,
+        idempotency_key: `idem_${Date.now()}`,
+        items: lines.map((i) => ({ variant_id: i.variant_id, qty: i.qty })),
+      });
+      if (!isDirect) clearCart();
+      const snapshot: ReceiptSnapshot = {
+        order_number: res.order_number,
+        created_at: new Date().toISOString(),
+        customer_name: name.trim(),
+        phone,
+        address: fullAddress,
+        area_label_bn: selectedLocation!.label_bn,
+        area_label_en: selectedLocation!.label_en,
+        zone_label_bn: quote?.zone_label_bn || '',
+        zone_label_en: quote?.zone_label_en || '',
+        billable_weight_kg: quote?.billable_weight_kg ?? 0,
+        subtotal,
+        delivery_charge: delivery,
+        total: res.total,
+        payment_method: 'COD',
+        items: lines.map((l) => ({
+          name: l.name,
+          name_bn: l.name_bn,
+          size: l.size,
+          qty: l.qty,
+          price_bdt: l.price_bdt,
+        })),
+      };
+      try {
+        sessionStorage.setItem('kf_last_order_receipt', JSON.stringify(snapshot));
+        const key = `kf_purchase_fired_${res.order_number}`;
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          trackEvent({ event_name: 'Purchase', order_id: res.order_number, value: res.total });
+        }
+      } catch {
+        // ignore storage error
+      }
+      setSubmitting(false);
+      // Morph the order confirm button directly into the bottom-up receipt printer!
+      setPrintedReceipt(snapshot);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : isEn ? 'Order failed.' : 'অর্ডার ব্যর্থ হয়েছে।');
+      setSubmitting(false);
+    }
+  };
+
+  if (lines.length === 0) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center font-bn space-y-4">
+        <h1 className="text-2xl font-bold text-[#0B2E1F]">
+          {isEn ? 'No product selected' : 'কোনো পণ্য নির্বাচন করা হয়নি'}
+        </h1>
+        <Link
+          href="/products"
+          className="inline-block rounded-xl bg-[#0B2E1F] px-6 py-3 font-bold text-[#FBF6EC] hover:bg-[#143d2c]"
+        >
+          {isEn ? 'Browse Products' : 'পণ্য দেখুন'}
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:py-10 pb-28 md:pb-12">
+      <div className="mb-6">
+        <h1 className="font-bn text-2xl sm:text-3xl font-bold text-[#0B2E1F]">
+          {isEn ? 'Simple Order Form' : 'সহজ অর্ডার ফর্ম'}
+        </h1>
+        <p className="font-bn text-sm text-[#5B6056]">
+          {isEn
+            ? 'Order in under a minute — pay Cash on Delivery'
+            : 'মাত্র ১ মিনিটে অর্ডার করুন — পণ্য হাতে পেয়ে টাকা দিন'}
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-5 items-start">
+        <div className="space-y-5 lg:col-span-3">
+          {/* ১. Product card with variant images */}
+          <section className="rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 space-y-4 shadow-sm">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2E1F] text-xs font-bold font-bn text-[#E3B341]">
+                {isEn ? '1' : '১'}
+              </span>
+              <h2 className="font-bn text-base font-bold text-[#0B2E1F]">
+                {isEn ? 'Your Product & Quantity' : 'আপনার পণ্য ও পরিমাণ'}
+              </h2>
+            </div>
+
+            {isDirect ? (
+              <div className="space-y-4">
+                <div className="flex items-center gap-4">
+                  <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-[#E6DAC6] bg-[#F3ECDD]">
+                    <Image
+                      src={assetUrl(directVariant!.image || directProduct!.images[0])}
+                      alt={`${isEn ? directProduct!.name : directProduct!.name_bn} ${directVariant!.size}`}
+                      fill
+                      sizes="96px"
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-bn text-lg font-bold text-[#0B2E1F]">
+                      {isEn ? directProduct!.name : directProduct!.name_bn}
+                    </p>
+                    <p className="font-bn text-xs text-[#5B6056]">
+                      {isEn ? directProduct!.name_bn : directProduct!.name}
+                    </p>
+                    <p className="mt-1 text-xl font-extrabold text-[#A36F0D] tabular-nums">
+                      {formatBdt(directVariant!.price_bdt)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {directProduct!.variants.map((v) => {
+                    const active = v.id === directVariant!.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedVariantId(v.id);
+                          setQty(1);
+                        }}
+                        className={cn(
+                          'min-h-[48px] rounded-xl border-2 px-4 py-2 text-center transition-all',
+                          active
+                            ? 'border-[#0B2E1F] bg-[#F3ECDD] font-bold text-[#0B2E1F]'
+                            : 'border-[#E6DAC6] bg-[#FBF6EC] text-[#0B2E1F] hover:border-[#D9A441]'
+                        )}
+                      >
+                        <span className="block text-sm">{v.size}</span>
+                        <span className="block text-[11px] text-[#5B6056] tabular-nums">
+                          {formatBdt(v.price_bdt)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between rounded-2xl bg-[#FBF6EC] border border-[#E6DAC6] p-3">
+                  <span className="font-bn text-sm font-semibold text-[#0B2E1F]">
+                    {isEn ? 'Quantity' : 'পরিমাণ'}
+                  </span>
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.max(1, q - 1))}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[#0B2E1F] hover:bg-[#F3ECDD]"
+                      aria-label={isEn ? 'Decrease quantity' : 'পরিমাণ কমান'}
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-10 text-center font-extrabold text-[#0B2E1F] tabular-nums">{qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.min(directVariant!.stock || 20, q + 1))}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[#0B2E1F] hover:bg-[#F3ECDD]"
+                      aria-label={isEn ? 'Increase quantity' : 'পরিমাণ বাড়ান'}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <ul className="divide-y divide-[#E6DAC6]">
+                {lines.map((i) => (
+                  <li key={i.variant_id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[#E6DAC6] bg-[#F3ECDD]">
+                      <Image
+                        src={assetUrl(i.image)}
+                        alt={isEn ? i.name : i.name_bn}
+                        fill
+                        sizes="48px"
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bn font-semibold text-[#0B2E1F] truncate">
+                        {isEn ? i.name : i.name_bn}
+                      </p>
+                      <p className="text-xs text-[#5B6056]">
+                        {i.size} × {i.qty}
+                      </p>
+                    </div>
+                    <span className="font-bold text-[#0B2E1F] tabular-nums">
+                      {formatBdt(i.price_bdt * i.qty)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* ২. Name + Phone ONLY */}
+          <section className="rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 space-y-4 shadow-sm">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2E1F] text-xs font-bold font-bn text-[#E3B341]">
+                {isEn ? '2' : '২'}
+              </span>
+              <h2 className="font-bn text-base font-bold text-[#0B2E1F]">
+                {isEn ? 'Your Details' : 'আপনার তথ্য দিন'}
+              </h2>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="ord-name" className="block font-bn text-[15px] font-semibold text-[#0B2E1F]">
+                  {isEn ? 'Your Name *' : 'আপনার নাম *'}
+                </label>
+                <input
+                  id="ord-name"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (errors.name) setErrors((p) => ({ ...p, name: '' }));
+                  }}
+                  placeholder={isEn ? 'e.g. Tanvir Ahmed' : 'যেমন: তানভীর আহমেদ'}
+                  className={cn(
+                    'h-12 w-full rounded-xl border bg-[#FBF6EC] px-3.5 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]',
+                    errors.name ? 'border-red-500' : 'border-[#E6DAC6]'
+                  )}
+                />
+                {errors.name && <p className="font-bn text-xs text-red-600">{errors.name}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="ord-phone" className="block font-bn text-[15px] font-semibold text-[#0B2E1F]">
+                  {isEn ? 'Mobile Number *' : 'মোবাইল নম্বর *'}
+                </label>
+                <input
+                  id="ord-phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value.replace(/[^\d]/g, '').slice(0, 11));
+                    if (errors.phone) setErrors((p) => ({ ...p, phone: '' }));
+                  }}
+                  placeholder="017XXXXXXXX"
+                  className={cn(
+                    'h-12 w-full rounded-xl border bg-[#FBF6EC] px-3.5 text-[15px] font-mono text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]',
+                    errors.phone ? 'border-red-500' : 'border-[#E6DAC6]'
+                  )}
+                />
+                {errors.phone && <p className="font-bn text-xs text-red-600">{errors.phone}</p>}
+              </div>
+            </div>
+          </section>
+
+          {/* ৩. Inline Delivery Area + Cascading Dropdowns + Search + GPS + Full Address (NO MODAL) */}
+          <section className="rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 space-y-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0B2E1F] text-xs font-bold font-bn text-[#E3B341]">
+                  {isEn ? '3' : '৩'}
+                </span>
+                <h2 className="font-bn text-base font-bold text-[#0B2E1F]">
+                  {isEn ? 'Delivery Area *' : 'ডেলিভারি এলাকা *'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleUseGps}
+                disabled={locating}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[#D9A441] bg-[#FBF6EC] px-3.5 text-xs font-bn font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD] active:scale-[0.98] transition-colors disabled:opacity-60"
+              >
+                {locating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#A36F0D]" />
+                ) : (
+                  <LocateFixed className="h-3.5 w-3.5 text-[#A36F0D]" />
+                )}
+                {isEn ? 'Use my location' : 'আমার লোকেশন ব্যবহার করুন'}
+              </button>
+            </div>
+
+            {/* IP auto-suggestion chip */}
+            {areaSource === 'ip' && selectedLocation && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9A441]/60 bg-[#F3ECDD] px-3.5 py-2 text-xs font-bn text-[#0B2E1F]">
+                <span>
+                  {isEn
+                    ? `Detected area: ${selectedLocation.label_en} — change below if incorrect.`
+                    : `আপনার এলাকা ধরা হয়েছে: ${selectedLocation.label_bn} — ঠিক না হলে নিচে বদলে নিন`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedLocation(null);
+                    setArea(null);
+                    setAreaSource(null);
+                    setSelectedDistrictId('');
+                    setSelectedUpazilaId('');
+                  }}
+                  className="font-semibold text-[#A36F0D] hover:underline"
+                >
+                  {isEn ? 'Clear' : 'বদলান'}
+                </button>
+              </div>
+            )}
+
+            {/* GPS status / friendly error */}
+            {geoHint && (
+              <p className="flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-bn text-emerald-900">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                {geoHint}
+              </p>
+            )}
+            {geoError && (
+              <p className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-bn text-amber-900">
+                {geoError}
+              </p>
+            )}
+
+            {/* Inline BN+EN Search Box (hides cleanly once user selects a division) */}
+            {!divisionSelected && (
+              <div ref={searchWrapRef} className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchOpen(true);
+                  }}
+                  placeholder={
+                    isEn
+                      ? 'Quick search — Mirpur, Savar, Chattogram...'
+                      : 'এলাকা খুঁজুন — মিরপুর, সাভার, চট্টগ্রাম...'
+                  }
+                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] pl-10 pr-9 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }}
+                    aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[#5B6056] hover:bg-[#F3ECDD]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+
+                {searchOpen && searchResults.length > 0 && (
+                  <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-64 overflow-y-auto divide-y divide-[#E6DAC6] rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] shadow-xl">
+                    {searchResults.map((item) => {
+                      const q = calculateDeliveryQuote(item.zone, rawWeightKg, subtotal);
+                      return (
+                        <button
+                          key={`${item.district_id}-${item.upazila_id || 'd'}`}
+                          type="button"
+                          onClick={() => {
+                            applyLocation(item, 'manual');
+                            setSearchQuery('');
+                            setSearchOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-[#F3ECDD] transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MapPin className="h-4 w-4 shrink-0 text-[#A36F0D]" />
+                            <div className="min-w-0">
+                              <p className="font-bn text-sm font-semibold text-[#0B2E1F] truncate">
+                                {isEn ? item.label_en : `${item.label_bn} (${item.label_en})`}
+                              </p>
+                              <p className="font-bn text-[11px] text-[#5B6056]">
+                                {isEn ? q.zone_label_en : q.zone_label_bn}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
+                            {q.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(q.customer_charge)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Inline Cascading Division -> District -> Upazila Dropdowns */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label htmlFor="ord-division" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                  {isEn ? 'Division *' : 'বিভাগ *'}
+                </label>
+                <select
+                  id="ord-division"
+                  value={selectedDivisionId}
+                  onChange={(e) => {
+                    const divId = e.target.value;
+                    setSelectedDivisionId(divId);
+                    setDivisionSelected(Boolean(divId));
+                    if (divId) {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }
+                    setSelectedDistrictId('');
+                    setSelectedUpazilaId('');
+                    setSelectedLocation(null);
+                    setArea(null);
+                    setAreaSource('manual');
+                  }}
+                  disabled={!geoLoaded}
+                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-60"
+                >
+                  <option value="">{isEn ? 'Select Division' : 'বিভাগ বাছুন'}</option>
+                  {divisions.map((div) => (
+                    <option key={div.id} value={div.id}>
+                      {isEn ? div.name : `${div.bn_name} (${div.name})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ord-district" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                  {isEn ? 'District *' : 'জেলা *'}
+                </label>
+                <select
+                  id="ord-district"
+                  value={selectedDistrictId}
+                  disabled={!selectedDivisionId || !geoLoaded}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedDistrictId(id);
+                    setSelectedUpazilaId('');
+                    const d = districtMap.get(id);
+                    if (d) {
+                      const zone = resolveZoneFromGeo(d.name);
+                      applyLocation(
+                        {
+                          label_bn: d.bn_name,
+                          label_en: d.name,
+                          zone,
+                          division_id: d.division_id,
+                          district_id: d.id,
+                          district_name: d.name,
+                        },
+                        'manual'
+                      );
+                    } else {
+                      setSelectedLocation(null);
+                      setArea(null);
+                    }
+                  }}
+                  className={cn(
+                    'h-12 w-full rounded-xl border bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-55',
+                    errors.area && !selectedDistrictId ? 'border-red-500' : 'border-[#E6DAC6]'
+                  )}
+                >
+                  <option value="">{isEn ? 'Select District' : 'জেলা বাছুন'}</option>
+                  {filteredDistricts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {isEn ? d.name : `${d.bn_name} (${d.name})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ord-upazila" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                  {isEn ? 'Upazila / City' : 'উপজেলা / সিটি'}
+                </label>
+                <select
+                  id="ord-upazila"
+                  value={selectedUpazilaId}
+                  disabled={!selectedDistrictId || !geoLoaded}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedUpazilaId(id);
+                    const d = districtMap.get(selectedDistrictId);
+                    if (!d) return;
+                    const u = filteredUpazilas.find((x) => x.id === id);
+                    if (u) {
+                      applyLocation(
+                        {
+                          label_bn: `${u.bn_name}, ${d.bn_name}`,
+                          label_en: `${u.name}, ${d.name}`,
+                          zone: resolveZoneFromGeo(d.name, u.name),
+                          division_id: d.division_id,
+                          district_id: d.id,
+                          upazila_id: u.id,
+                          district_name: d.name,
+                          upazila_name: u.name,
+                        },
+                        'manual'
+                      );
+                    } else {
+                      applyLocation(
+                        {
+                          label_bn: d.bn_name,
+                          label_en: d.name,
+                          zone: resolveZoneFromGeo(d.name),
+                          division_id: d.division_id,
+                          district_id: d.id,
+                          district_name: d.name,
+                        },
+                        'manual'
+                      );
+                    }
+                  }}
+                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-55"
+                >
+                  <option value="">{isEn ? 'Select Upazila (optional)' : 'উপজেলা বাছুন (ঐচ্ছিক)'}</option>
+                  {filteredUpazilas.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {isEn ? u.name : `${u.bn_name} (${u.name})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {errors.area && <p className="font-bn text-xs text-red-600">{errors.area}</p>}
+
+            {/* Inline selected area + zone + ETA + weight-aware charge summary */}
+            {selectedLocation && quote ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#0B2E1F]/20 bg-[#F3ECDD] px-4 py-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <MapPin className="h-4 w-4 shrink-0 text-[#0B2E1F]" />
+                  <div className="min-w-0">
+                    <p className="font-bn text-sm font-bold text-[#0B2E1F] truncate">
+                      {isEn ? selectedLocation.label_en : selectedLocation.label_bn}
+                    </p>
+                    <p className="font-bn text-xs text-[#5B6056]">
+                      {isEn ? quote.zone_label_en : quote.zone_label_bn} · {getZoneEta(quote.zone, isEn)} ·{' '}
+                      {isEn ? `${quote.billable_weight_kg}kg` : `${quote.billable_weight_kg} কেজি`}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-[#0B2E1F] px-3 py-1 text-xs font-bold text-[#E3B341] tabular-nums">
+                  {quote.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(quote.customer_charge)}
+                </span>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-dashed border-[#D9A441] bg-[#FBF6EC] px-3.5 py-2.5 font-bn text-xs text-[#5B6056]">
+                {isEn
+                  ? 'Select your division and district above to calculate the exact weight-based delivery charge.'
+                  : 'এলাকা বাছলে আপনার পণ্যের ওজন অনুযায়ী সঠিক ডেলিভারি চার্জ হিসাব হবে।'}
+              </p>
+            )}
+
+            {/* Full Address textarea BELOW inline selectors */}
+            <div className="space-y-1.5 pt-1">
+              <label htmlFor="ord-address" className="block font-bn text-[15px] font-semibold text-[#0B2E1F]">
+                {isEn ? 'Full Address *' : 'সম্পূর্ণ ঠিকানা *'}
+              </label>
+              <textarea
+                id="ord-address"
+                value={address}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  if (errors.address) setErrors((p) => ({ ...p, address: '' }));
+                }}
+                placeholder={
+                  isEn
+                    ? 'House/Holding, Road, Area, Landmark'
+                    : 'বাসা/হোল্ডিং, রোড, এলাকা, জেলা'
+                }
+                className={cn(
+                  'min-h-[96px] w-full rounded-xl border bg-[#FBF6EC] p-3.5 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]',
+                  errors.address ? 'border-red-500' : 'border-[#E6DAC6]'
+                )}
+              />
+              {errors.address && <p className="font-bn text-xs text-red-600">{errors.address}</p>}
+            </div>
+
+            <p className="font-bn text-[11px] text-[#6B6F65]">
+              {isEn
+                ? 'Privacy: IP/GPS is used only to suggest your delivery area. No third-party tracking scripts run in your browser.'
+                : 'গোপনীয়তা: আপনার IP বা লোকেশন কেবল ডেলিভারি এলাকা নির্ধারণের জন্য ব্যবহৃত হয়; ব্রাউজারে কোনো থার্ড-পার্টি ট্র্যাকার স্ক্রিপ্ট চলে না।'}
+            </p>
+          </section>
+        </div>
+
+        {/* Sticky Receipt Summary */}
+        <div className="lg:col-span-2 lg:sticky lg:top-24">
+          <div className="rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-6 shadow-md space-y-4">
+            <h2 className="font-bn text-lg font-bold text-[#0B2E1F] border-b border-dashed border-[#E6DAC6] pb-3">
+              {isEn ? 'Order Summary' : 'মূল্য বিবরণী'}
+            </h2>
+            <div className="space-y-2.5 text-[15px] font-bn">
+              <div className="flex justify-between">
+                <span className="text-[#5B6056]">{isEn ? 'Product Subtotal' : 'পণ্যের মূল্য'}</span>
+                <span className="font-bold text-[#0B2E1F] tabular-nums">{formatBdt(subtotal)}</span>
+              </div>
+              {discount > 0 && appliedCoupon && (
+                <div className="flex items-center justify-between text-emerald-700">
+                  <span className="inline-flex items-center gap-1.5">
+                    {isEn ? `Discount (${appliedCoupon.code})` : `ছাড় (${appliedCoupon.code})`}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppliedCoupon(null);
+                        setCouponCode('');
+                      }}
+                      className="text-[11px] underline text-[#5B6056] hover:text-red-600"
+                    >
+                      {isEn ? 'Remove' : 'মুছুন'}
+                    </button>
+                  </span>
+                  <span className="font-bold tabular-nums">-{formatBdt(discount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[#5B6056]">
+                  <Truck className="h-4 w-4" />
+                  {isEn ? 'Delivery Charge' : 'ডেলিভারি চার্জ'}
+                </span>
+                <span className="font-bold text-[#0B2E1F] tabular-nums">
+                  {!quote ? '—' : isFree ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(delivery)}
+                </span>
+              </div>
+              {quote ? (
+                <p className="text-[11px] text-[#5B6056]">
+                  {isEn
+                    ? `${quote.zone_label_en} · ${quote.billable_weight_kg}kg (${quote.slab_label} slab)`
+                    : `ডেলিভারি: ${quote.zone_label_bn}, ${quote.billable_weight_kg} কেজি (${quote.slab_label} পর্যন্ত)`}
+                </p>
+              ) : (
+                <p className="text-[11px] text-[#6B6F65]">
+                  {isEn ? 'Charge calculated once area is selected' : 'এলাকা বাছলে চার্জ হিসাব হবে'}
+                </p>
+              )}
+              {remainingForFree > 0 && (
+                <p className="rounded-lg bg-[#F3ECDD] px-2.5 py-1.5 text-[11px] font-medium text-[#0B2E1F]">
+                  {isEn
+                    ? `Add ${formatBdt(remainingForFree)} more for FREE delivery`
+                    : `আর ${formatBdt(remainingForFree)} কিনলেই ডেলিভারি ফ্রি`}
+                </p>
+              )}
+            </div>
+            <div className="flex items-baseline justify-between border-t border-dashed border-[#E6DAC6] pt-4">
+              <span className="font-bn text-lg font-bold text-[#0B2E1F]">
+                {isEn ? 'Total' : 'সর্বমোট'}
+              </span>
+              <span className="text-2xl font-extrabold text-[#A36F0D] tabular-nums">{formatBdt(total)}</span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="hidden md:flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#0B2E1F] font-bn text-base font-semibold text-[#FBF6EC] shadow-sm hover:bg-[#143d2c] disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="h-5 w-5 animate-spin" />}
+              {isEn ? `Confirm Order — ${formatBdt(total)}` : `অর্ডার নিশ্চিত করুন — ${formatBdt(total)}`}
+            </button>
+
+            <p className="flex items-center justify-center gap-1.5 text-xs font-bn text-[#5B6056]">
+              <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+              {isEn ? 'Cash on Delivery — pay when you receive' : 'ক্যাশ অন ডেলিভারি — পণ্য হাতে পেয়ে টাকা দিন'}
+            </p>
+
+            {/* Collapsed Coupon Link (never clutters main path) */}
+            <div className="border-t border-[#E6DAC6] pt-3">
+              <button
+                type="button"
+                onClick={() => setCouponOpen((v) => !v)}
+                className="flex w-full items-center justify-center gap-1.5 text-xs font-bn font-semibold text-[#5B6056] hover:text-[#A36F0D]"
+              >
+                <Tag className="h-3.5 w-3.5" />
+                {isEn ? 'Have a coupon?' : 'কুপন আছে?'}
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', couponOpen && 'rotate-180')} />
+              </button>
+              {couponOpen && (
+                <div className="mt-2.5 space-y-1.5">
+                  <div className="flex gap-2">
+                    <input
+                      value={couponCode}
+                      onChange={(e) => {
+                        setCouponCode(e.target.value.toUpperCase());
+                        if (couponErr) setCouponErr('');
+                      }}
+                      placeholder="KHANDANI100"
+                      className="h-10 flex-1 rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-xs font-mono text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
+                    />
+                    <button
+                      type="button"
+                      disabled={applyingCoupon}
+                      onClick={handleApplyCoupon}
+                      className="rounded-xl border border-[#0B2E1F] bg-[#0B2E1F] px-4 text-xs font-bn font-semibold text-[#FBF6EC] hover:bg-[#143d2c] disabled:opacity-60"
+                    >
+                      {applyingCoupon ? '…' : isEn ? 'Apply' : 'প্রয়োগ'}
+                    </button>
+                  </div>
+                  {couponErr && <p className="font-bn text-[11px] text-red-600">{couponErr}</p>}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky Phone Confirm Bar (replaces BottomNav cleanly on /order) */}
+        {!printedReceipt && (
+          <div
+            className="fixed bottom-0 left-0 right-0 z-[60] border-t border-[#E6DAC6] bg-[#FFFDFA] p-3 shadow-[0_-6px_24px_rgba(11,46,31,0.12)] md:hidden"
+            style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
+          >
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0B2E1F] font-bn text-base font-semibold text-[#FBF6EC] disabled:opacity-60"
+            >
+              {submitting && <Loader2 className="h-5 w-5 animate-spin" />}
+              {isEn ? `Confirm Order — ${formatBdt(total)}` : `অর্ডার নিশ্চিত করুন — ${formatBdt(total)}`}
+            </button>
+          </div>
+        )}
+      </form>
+
+      {/* In-Place Bottom-Up Receipt Printer Overlay (morphs right from the Confirm Order button) */}
+      {printedReceipt && (
+        <div
+          className="animate-overlay-fade fixed inset-0 z-[70] flex flex-col justify-end bg-[#061A11]/72 backdrop-blur-sm px-4 pt-6 pb-5 sm:items-center sm:justify-center"
+          style={{ paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Order Receipt' : 'অর্ডার রসিদ'}
+        >
+          <div className="w-full max-w-[380px] mx-auto space-y-3">
+            <AnimatedReceiptPrinter receipt={printedReceipt} isEn={isEn} />
+
+            <div
+              className="no-print flex flex-col items-center gap-2 px-3 pt-1 animate-fade-up"
+              style={{ animationDelay: '2.45s' }}
+            >
+              <Link
+                href={`/track?order_number=${encodeURIComponent(printedReceipt.order_number)}&phone=${encodeURIComponent(printedReceipt.phone || '')}`}
+                className="inline-flex h-11 w-full items-center justify-center rounded-full bg-[#E3B341] font-bn text-sm font-bold text-[#0B2E1F] shadow-sm hover:bg-[#ecc25a] active:scale-[0.98] transition-colors"
+              >
+                {isEn ? 'Track Order' : 'অর্ডার ট্র্যাক করুন'}
+              </Link>
+              <Link
+                href="/"
+                className="inline-flex h-8 items-center justify-center font-bn text-xs font-medium text-[#FBF6EC]/85 hover:text-[#E3B341] transition-colors"
+              >
+                {isEn ? 'Back to Home' : 'হোমে ফিরুন'}
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

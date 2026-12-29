@@ -1,0 +1,25 @@
+# Render Free-Tier Blueprint — 1 Primary Instance First (750 workspace hrs/mo safe)
+# To scale up to 4 instances later, clone this service with INSTANCE_ID=api-2..api-4
+# and add the URLs to API_SERVER_URLS in Admin Settings / frontend env.
+services:
+  - type: web
+    name: khandani-api-1
+    runtime: rust
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    buildCommand: cargo build --release
+    startCommand: ./target/release/khandani-backend
+    envVars:
+      - key: INSTANCE_ID
+        value: api-1
+      - key: DB_MAX_CONNECTIONS
+        value: "5"
+      - key: SITE_ID
+        value: khandani-foods-bd
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

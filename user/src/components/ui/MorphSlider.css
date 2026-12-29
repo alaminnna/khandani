@@ -1,0 +1,126 @@
+.morph-slider {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: pan-y;
+  user-select: none;
+  background-color: #101812;
+}
+
+.morph-slider-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.morph-slider-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.morph-slider-fallback-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.7s ease-out;
+}
+
+.morph-slider-fallback-img.is-active {
+  opacity: 1;
+}
+
+/* Fixed: standard top/bottom instead of invalid Tailwind 'inset-y' */
+.morph-slider-controls {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 25;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .morph-slider-controls {
+    display: flex;
+  }
+}
+
+.morph-slider-controls--prev {
+  left: 20px;
+}
+
+.morph-slider-controls--next {
+  right: 20px;
+}
+
+.morph-slider-arrow {
+  display: flex;
+  height: 44px;
+  width: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(16, 24, 18, 0.62);
+  color: #fdf9ec;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.morph-slider-arrow:hover {
+  background: rgba(16, 24, 18, 0.88);
+  border-color: rgba(233, 194, 84, 0.8);
+}
+
+.morph-slider-arrow:focus-visible {
+  outline: 2px solid #e9c254;
+  outline-offset: 2px;
+}
+
+.morph-slider-dots {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  background: rgba(16, 24, 18, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: auto;
+}
+
+.morph-slider-dot {
+  height: 8px;
+  width: 8px;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  padding: 0;
+  transition: width 220ms ease, background-color 220ms ease;
+}
+
+.morph-slider-dot.is-active {
+  width: 24px;
+  background: #e9c254;
+}
+
+.morph-slider-dot:focus-visible {
+  outline: 2px solid #e9c254;
+  outline-offset: 2px;
+}

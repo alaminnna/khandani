@@ -1,0 +1,626 @@
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use crate::services::delivery::{calculate_delivery_quote, DeliveryZoneId};
+use crate::state::AppState;
+
+#[derive(Deserialize)]
+pub struct QuoteRequest {
+    pub zone: DeliveryZoneId,
+    pub raw_weight_kg: f64,
+    pub subtotal_bdt: i64,
+}
+
+#[derive(Serialize)]
+pub struct ApiErrorBody {
+    pub error: ApiErrorInner,
+}
+
+#[derive(Serialize)]
+pub struct ApiErrorInner {
+    pub code: &'static str,
+    pub message: String,
+}
+
+pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "site_name": "Khandani Foods",
+        "site_name_bn": "খানদানী ফুডস",
+        "site_id": state.config.site_id,
+        "logo": "/images/khandani-logo.png",
+        "favicon": "/images/khandani-logo.png",
+        "support_phone": "+880 18 9631 5082",
+        "whatsapp_number": "8801896315082",
+        "address": "Dhaka, Bangladesh",
+        "address_bn": "ঢাকা, বাংলাদেশ",
+        "facebook": "https://www.facebook.com/food.khandani",
+        "api_servers": state.config.server_urls,
+        "delivery_charge_inside_dhaka_bdt": 70,
+        "delivery_charge_outside_dhaka_bdt": 125,
+        "free_delivery_threshold_bdt": 3000,
+        "free_delivery_max_weight_kg": 5,
+        "delivery_eta_text": "ঢাকায় ২৪ ঘণ্টা, ঢাকার বাইরে ৪৮–৭২ ঘণ্টা",
+        "call_button_enabled": true,
+        "hero_autoplay_sec": 5,
+        "maintenance_mode": false,
+        "ga4_enabled": true,
+        "ga4_measurement_id": "G-CY0C2YLGVD",
+        "gtm_enabled": true,
+        "google_tag_manager_id": "GTM-KMHWLN56",
+        "meta_pixel_enabled": false,
+        "meta_pixel_id": "",
+        "gsc_verification": "",
+        "promo_bar": {
+            "enabled": true,
+            "text_bn": "সারা দেশে ক্যাশ অন ডেলিভারি — ঢাকার ভিতরে ২৪ ঘণ্টায় ডেলিভারি!",
+            "text_en": "Cash on Delivery nationwide — 24h delivery inside Dhaka!",
+            "link": "/products",
+            "bg_color": "#0B2E1F"
+        },
+        "seo_title_bn": "খানদানী ফুডস — খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর",
+        "seo_title_en": "Khandani Foods — Pure Mustard Oil & Premium Dates",
+        "seo_description_bn": "ঐতিহ্যবাহী ঘানিতে ভাঙা খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — সারা দেশে ক্যাশ অন ডেলিভারি।",
+        "seo_description_en": "Pure cold-pressed mustard oil and premium dates delivered nationwide in Bangladesh.",
+        "canonical_domain": "https://khandanifood.bd"
+    }))
+}
+
+pub async fn get_delivery_settings() -> Json<Value> {
+    Json(json!({
+        "packaging_weight_kg": 0.1,
+        "cod_fee_pct": 1,
+        "free_delivery_threshold_bdt": 3000,
+        "free_delivery_max_weight_kg": 5,
+        "max_weight_per_parcel_kg": 10,
+        "zones": {
+            "inside_dhaka": {
+                "id": "inside_dhaka",
+                "label_en": "Inside Dhaka City",
+                "label_bn": "ঢাকার ভিতরে",
+                "eta_bn": "২৪ ঘণ্টা",
+                "eta_en": "24 hours",
+                "slabs": [
+                    { "max_kg": 0.5, "customer_charge": 70, "courier_cost": 65 },
+                    { "max_kg": 1, "customer_charge": 85, "courier_cost": 75 },
+                    { "max_kg": 2, "customer_charge": 105, "courier_cost": 95 },
+                    { "max_kg": 3, "customer_charge": 125, "courier_cost": 115 },
+                    { "max_kg": 5, "customer_charge": 170, "courier_cost": 155 }
+                ],
+                "extra_per_kg_customer": 25,
+                "extra_per_kg_courier": 20
+            },
+            "dhaka_suburb": {
+                "id": "dhaka_suburb",
+                "label_en": "Dhaka Suburb",
+                "label_bn": "ঢাকা সাব-আর্ব",
+                "eta_bn": "২৪–৪৮ ঘণ্টা",
+                "eta_en": "24–48 hours",
+                "slabs": [
+                    { "max_kg": 0.5, "customer_charge": 115, "courier_cost": 105 },
+                    { "max_kg": 1, "customer_charge": 115, "courier_cost": 105 },
+                    { "max_kg": 2, "customer_charge": 135, "courier_cost": 125 },
+                    { "max_kg": 3, "customer_charge": 155, "courier_cost": 145 },
+                    { "max_kg": 5, "customer_charge": 200, "courier_cost": 185 }
+                ],
+                "extra_per_kg_customer": 25,
+                "extra_per_kg_courier": 20
+            },
+            "outside_dhaka": {
+                "id": "outside_dhaka",
+                "label_en": "Outside Dhaka",
+                "label_bn": "ঢাকার বাইরে",
+                "eta_bn": "৪৮–৭২ ঘণ্টা",
+                "eta_en": "48–72 hours",
+                "slabs": [
+                    { "max_kg": 0.5, "customer_charge": 125, "courier_cost": 115 },
+                    { "max_kg": 1, "customer_charge": 145, "courier_cost": 135 },
+                    { "max_kg": 2, "customer_charge": 165, "courier_cost": 155 },
+                    { "max_kg": 3, "customer_charge": 185, "courier_cost": 175 },
+                    { "max_kg": 5, "customer_charge": 230, "courier_cost": 215 }
+                ],
+                "extra_per_kg_customer": 25,
+                "extra_per_kg_courier": 20
+            }
+        }
+    }))
+}
+
+pub async fn get_categories(State(state): State<AppState>) -> Json<Value> {
+    if let Some(pool) = &state.pool {
+        if let Ok(rows) = sqlx::query_as::<_, (String, String, String, String, Option<String>, i32, bool)>(
+            "SELECT id, name, name_bn, slug, image, sort, show_on_website FROM categories WHERE show_on_website = TRUE ORDER BY sort ASC",
+        )
+        .fetch_all(pool)
+        .await
+        {
+            let list: Vec<Value> = rows
+                .into_iter()
+                .map(|(id, name, name_bn, slug, image, sort, show_on_website)| {
+                    json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "image": image, "sort": sort, "show_on_website": show_on_website })
+                })
+                .collect();
+            return Json(json!(list));
+        }
+    }
+    Json(json!([]))
+}
+
+pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
+    if let Some(pool) = &state.pool {
+        let prods = sqlx::query_as::<_, (String, String, String, String, String, Option<String>, Option<String>, String, String, i32, Option<i32>, String, bool, bool, String, String)>(
+            "SELECT p.id, p.name, p.name_bn, p.slug, p.sku, c.name, c.slug, p.description_en, p.description_bn, \
+             p.base_price_bdt, p.compare_at_price_bdt, p.unit, p.featured, p.new_arrival, p.status, CAST(p.images_json AS CHAR) \
+             FROM products p LEFT JOIN categories c ON c.id = p.category_id \
+             WHERE p.status = 'Active' ORDER BY p.created_at DESC",
+        )
+        .fetch_all(pool)
+        .await;
+
+        let vars = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>)>(
+            "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image FROM product_variants ORDER BY price_bdt ASC",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        if let Ok(rows) = prods {
+            let list: Vec<Value> = rows
+                .into_iter()
+                .map(|(id, name, name_bn, slug, sku, cat_name, cat_slug, desc_en, desc_bn, base_price, compare_at, unit, featured, new_arrival, status, images_str)| {
+                    let images: Value = serde_json::from_str(&images_str).unwrap_or_else(|_| json!([]));
+                    let p_vars: Vec<Value> = vars
+                        .iter()
+                        .filter(|v| v.1 == id)
+                        .map(|(vid, pid, size, price, comp, stock, vsku, img)| {
+                            json!({
+                                "id": vid, "product_id": pid, "size": size,
+                                "price_bdt": price, "compare_at_bdt": comp,
+                                "stock": stock, "sku": vsku, "image": img
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku,
+                        "category": cat_name.unwrap_or_default(),
+                        "category_slug": cat_slug.unwrap_or_default(),
+                        "description_en": desc_en, "description_bn": desc_bn,
+                        "base_price_bdt": base_price, "compare_at_price_bdt": compare_at,
+                        "unit": unit, "featured": featured, "new_arrival": new_arrival,
+                        "status": status, "images": images, "variants": p_vars,
+                        "seo_title": "", "seo_description": "", "created_at": "2026-12-29T00:00:00Z"
+                    })
+                })
+                .collect();
+            return Json(json!({ "items": list, "total": list.len() }));
+        }
+    }
+    Json(json!({ "items": [], "total": 0 }))
+}
+
+pub async fn get_page_by_slug(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
+    if let Some(pool) = &state.pool {
+        if let Ok(Some((p_slug, title_bn, title_en, body_bn, body_en))) = sqlx::query_as::<_, (String, String, String, String, String)>(
+            "SELECT slug, title_bn, title_en, body_bn, body_en FROM pages WHERE slug = ? LIMIT 1",
+        )
+        .bind(&slug)
+        .fetch_optional(pool)
+        .await
+        {
+            return Ok(Json(json!({ "slug": p_slug, "title_bn": title_bn, "title_en": title_en, "body_bn": body_bn, "body_en": body_en })));
+        }
+    }
+    Err((
+        StatusCode::NOT_FOUND,
+        Json(ApiErrorBody {
+            error: ApiErrorInner { code: "NOT_FOUND", message: "Page not found".to_string() },
+        }),
+    ))
+}
+
+pub async fn get_product_by_slug(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
+    if let Some(pool) = &state.pool {
+        if let Ok(Some((id, name, name_bn, p_slug, sku, base_price_bdt))) = sqlx::query_as::<_, (String, String, String, String, String, i32)>(
+            "SELECT id, name, name_bn, slug, sku, base_price_bdt FROM products WHERE slug = ? AND status = 'Active' LIMIT 1",
+        )
+        .bind(&slug)
+        .fetch_optional(pool)
+        .await
+        {
+            return Ok(Json(json!({
+                "product": { "id": id, "name": name, "name_bn": name_bn, "slug": p_slug, "sku": sku, "base_price_bdt": base_price_bdt },
+                "related": []
+            })));
+        }
+    }
+    Err((
+        StatusCode::NOT_FOUND,
+        Json(ApiErrorBody {
+            error: ApiErrorInner {
+                code: "NOT_FOUND",
+                message: "Product not found".to_string(),
+            },
+        }),
+    ))
+}
+
+pub async fn get_hero_slides(State(state): State<AppState>) -> Json<Value> {
+    if let Some(pool) = &state.pool {
+        if let Ok(rows) = sqlx::query_as::<_, (String, Option<String>, Option<String>, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, String, i32, bool)>(
+            "SELECT id, badge_en, badge_bn, title_en, title_bn, subtitle_en, subtitle_bn, button_text_en, button_text_bn, button_link, image, sort_order, active FROM hero_slides WHERE active = TRUE ORDER BY sort_order ASC",
+        )
+        .fetch_all(pool)
+        .await
+        {
+            let list: Vec<Value> = rows
+                .into_iter()
+                .map(|(id, badge_en, badge_bn, title_en, title_bn, sub_en, sub_bn, btn_en, btn_bn, btn_link, image, order, active)| {
+                    json!({
+                        "id": id, "badge_en": badge_en, "badge_bn": badge_bn,
+                        "title_en": title_en, "title_bn": title_bn,
+                        "subtitle_en": sub_en.unwrap_or_default(), "subtitle_bn": sub_bn.unwrap_or_default(),
+                        "button_text_en": btn_en.unwrap_or_default(), "button_text_bn": btn_bn.unwrap_or_default(),
+                        "button_link": btn_link.unwrap_or_else(|| "/products".to_string()),
+                        "image": image, "order": order, "active": active
+                    })
+                })
+                .collect();
+            return Json(json!(list));
+        }
+    }
+    Json(json!([]))
+}
+
+pub async fn quote_delivery(Json(req): Json<QuoteRequest>) -> Json<Value> {
+    let q = calculate_delivery_quote(
+        req.zone,
+        req.raw_weight_kg,
+        req.subtotal_bdt,
+        0.1,
+        3000,
+        5.0,
+        1.0,
+    );
+    Json(serde_json::to_value(q).unwrap_or(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct CouponValidateRequest {
+    pub code: String,
+    pub subtotal: i64,
+}
+
+pub async fn validate_coupon(
+    State(state): State<AppState>,
+    Json(req): Json<CouponValidateRequest>,
+) -> Json<Value> {
+    let code = req.code.trim().to_uppercase();
+    if let Some(pool) = &state.pool {
+        if let Ok(Some((ctype, value, min_order, max_cap, active, used, limit))) =
+            sqlx::query_as::<_, (String, i32, i32, Option<i32>, bool, i32, i32)>(
+                "SELECT type, value, min_order_bdt, max_discount_bdt, active, used_count, usage_limit \
+                 FROM coupons WHERE code = ? AND expiry_date >= CURDATE() LIMIT 1",
+            )
+            .bind(&code)
+            .fetch_optional(pool)
+            .await
+        {
+            if !active || used >= limit {
+                return Json(json!({ "valid": false, "code": code, "discount_bdt": 0, "message": "কুপনটি সক্রিয় নেই বা সীমা শেষ।" }));
+            }
+            if req.subtotal < min_order as i64 {
+                return Json(json!({ "valid": false, "code": code, "discount_bdt": 0, "message": format!("ন্যূনতম অর্ডার ৳{min_order} প্রয়োজন।") }));
+            }
+            let raw = if ctype == "percent" {
+                (req.subtotal * value as i64) / 100
+            } else {
+                value as i64
+            };
+            let capped = max_cap.map(|c| raw.min(c as i64)).unwrap_or(raw).min(req.subtotal);
+            return Json(json!({ "valid": true, "code": code, "discount_bdt": capped, "message": format!("৳{capped} ছাড় প্রয়োগ হয়েছে!") }));
+        }
+    }
+    Json(json!({ "valid": false, "code": code, "discount_bdt": 0, "message": "ভুল কুপন কোড বা মেয়াদ শেষ।" }))
+}
+
+#[derive(Deserialize)]
+pub struct OrderItemInput {
+    pub variant_id: String,
+    pub qty: i32,
+}
+
+#[derive(Deserialize)]
+pub struct CreateOrderInput {
+    pub customer_name: String,
+    pub phone: String,
+    pub address: String,
+    pub area: String,
+    pub items: Vec<OrderItemInput>,
+    pub idempotency_key: Option<String>,
+    pub coupon_code: Option<String>,
+}
+
+pub async fn create_order(
+    State(state): State<AppState>,
+    Json(input): Json<CreateOrderInput>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
+    if input.customer_name.trim().is_empty() || input.phone.trim().len() < 11 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "INVALID_INPUT",
+                    message: "Name and valid 11-digit phone number are required.".to_string(),
+                },
+            }),
+        ));
+    }
+    if input.items.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "EMPTY_ITEMS",
+                    message: "Order must contain at least one item.".to_string(),
+                },
+            }),
+        ));
+    }
+
+    let Some(pool) = &state.pool else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "DB_NOT_CONNECTED",
+                    message: "Database pool is not connected yet. Set DATABASE_URL to enable transactions.".to_string(),
+                },
+            }),
+        ));
+    };
+
+    let idem_key = input
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() },
+            }),
+        )
+    })?;
+
+    // Idempotent replay protection
+    if let Ok(Some((order_number, delivery_charge, total))) =
+        sqlx::query_as::<_, (String, i32, i32)>("SELECT order_number, delivery_charge, total FROM orders WHERE idempotency_key = ?")
+            .bind(&idem_key)
+            .fetch_optional(&mut *tx)
+            .await
+    {
+        let _ = tx.rollback().await;
+        return Ok(Json(json!({
+            "order_number": order_number,
+            "delivery_charge": delivery_charge,
+            "total": total,
+            "status": "pending",
+            "idempotent_replay": true
+        })));
+    }
+
+    // Recompute subtotal & weight server-side + lock stock rows
+    let mut subtotal: i64 = 0;
+    let mut raw_weight: f64 = 0.0;
+    let mut resolved_items: Vec<(String, String, String, i32, i64, f64)> = Vec::new();
+
+    for it in &input.items {
+        let row: Option<(String, String, i32, i32, f64)> = sqlx::query_as(
+            "SELECT size, sku, price_bdt, stock, CAST(weight_kg AS DOUBLE) FROM product_variants WHERE id = ? FOR UPDATE",
+        )
+        .bind(&it.variant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
+        })?;
+
+        let Some((size, sku, price, stock, w_kg)) = row else {
+            let _ = tx.rollback().await;
+            return Err((StatusCode::BAD_REQUEST, Json(ApiErrorBody { error: ApiErrorInner { code: "INVALID_VARIANT", message: format!("Variant {} not found", it.variant_id) } })));
+        };
+        if stock < it.qty || it.qty <= 0 {
+            let _ = tx.rollback().await;
+            return Err((StatusCode::CONFLICT, Json(ApiErrorBody { error: ApiErrorInner { code: "OUT_OF_STOCK", message: format!("Insufficient stock for {sku}") } })));
+        }
+        sqlx::query("UPDATE product_variants SET stock = stock - ? WHERE id = ?")
+            .bind(it.qty)
+            .bind(&it.variant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
+            })?;
+
+        subtotal += price as i64 * it.qty as i64;
+        raw_weight += w_kg * it.qty as f64;
+        resolved_items.push((it.variant_id.clone(), size, sku, it.qty, price as i64, w_kg));
+    }
+
+    let zone = if input.area == "inside_dhaka" {
+        DeliveryZoneId::InsideDhaka
+    } else if input.area == "dhaka_suburb" {
+        DeliveryZoneId::DhakaSuburb
+    } else {
+        DeliveryZoneId::OutsideDhaka
+    };
+
+    let quote = calculate_delivery_quote(zone, raw_weight, subtotal, 0.1, 3000, 5.0, 1.0);
+    let total = subtotal + quote.customer_charge;
+    let order_id = uuid::Uuid::new_v4().to_string();
+    let order_number = format!("KF-2026-{}", &order_id[..6].to_uppercase());
+    let zone_str = if input.area == "inside_dhaka" { "inside_dhaka" } else if input.area == "dhaka_suburb" { "dhaka_suburb" } else { "outside_dhaka" };
+
+    sqlx::query(
+        "INSERT INTO orders (id, order_number, idempotency_key, customer_name, phone, address, area, zone_id, weight_kg, subtotal, discount_bdt, coupon_code, delivery_charge, courier_cost_estimate, cod_fee_estimate, net_margin, total, status) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 'pending')",
+    )
+    .bind(&order_id)
+    .bind(&order_number)
+    .bind(&idem_key)
+    .bind(input.customer_name.trim())
+    .bind(input.phone.trim())
+    .bind(input.address.trim())
+    .bind(&input.area)
+    .bind(zone_str)
+    .bind(quote.billable_weight_kg)
+    .bind(subtotal as i32)
+    .bind(&input.coupon_code)
+    .bind(quote.customer_charge as i32)
+    .bind(quote.courier_cost as i32)
+    .bind(quote.cod_fee as i32)
+    .bind(quote.net_margin as i32)
+    .bind(total as i32)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
+    })?;
+
+    for (vid, size, sku, qty, unit_price, w_kg) in resolved_items {
+        sqlx::query(
+            "INSERT INTO order_items (id, order_id, variant_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt, weight_kg) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(&order_id)
+        .bind(vid)
+        .bind("Khandani Item")
+        .bind(size)
+        .bind(sku)
+        .bind(qty)
+        .bind(unit_price as i32)
+        .bind((unit_price * qty as i64) as i32)
+        .bind(w_kg)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
+        })?;
+    }
+
+    // Queue SMS notification job atomically inside same transaction
+    let _ = sqlx::query(
+        "INSERT INTO jobs (id, job_type, payload_json, status) VALUES (?, 'sms_notify', ?, 'pending')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(json!({ "order_number": order_number, "phone": input.phone }).to_string())
+    .execute(&mut *tx)
+    .await;
+
+    tx.commit().await.map_err(|e| {
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
+    })?;
+
+    Ok(Json(json!({
+        "order_number": order_number,
+        "subtotal": subtotal,
+        "delivery_charge": quote.customer_charge,
+        "total": total,
+        "status": "pending"
+    })))
+}
+
+/// Public cached proxy for Backblaze B2 `allPrivate` bucket images.
+/// Caches B2 auth token in memory for 12 hours and returns 1-year immutable Cache-Control
+/// so browsers / Cloudflare Edge cache aggressively with ZERO repeat B2 egress.
+pub async fn get_media_proxy(
+    axum::extract::Path(filename): axum::extract::Path<String>,
+    State(state): State<AppState>,
+) -> axum::response::Response {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+
+    let clean = filename.trim();
+    if clean.is_empty()
+        || clean.contains("..")
+        || clean.contains('/')
+        || clean.contains('\\')
+        || clean.starts_with('.')
+    {
+        return (StatusCode::BAD_REQUEST, "Invalid filename").into_response();
+    }
+
+    // 12-hour in-memory B2 auth token cache
+    let auth = {
+        let cached = state.b2_auth_cache.read().await;
+        if let Some((a, ts)) = cached.as_ref() {
+            if ts.elapsed().as_secs() < 12 * 3600 {
+                Some(a.clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+
+    let auth = match auth {
+        Some(a) => a,
+        None => match crate::services::media::b2_authorize(
+            &state.http_client,
+            &state.config.b2_key_id,
+            &state.config.b2_application_key,
+            &state.config.b2_bucket_id,
+        )
+        .await
+        {
+            Ok(fresh) => {
+                let mut w = state.b2_auth_cache.write().await;
+                *w = Some((fresh.clone(), std::time::Instant::now()));
+                fresh
+            }
+            Err(e) => {
+                return (StatusCode::BAD_GATEWAY, format!("B2 auth error: {e}")).into_response();
+            }
+        },
+    };
+
+    let remote_path = format!("images/{clean}");
+    match crate::services::media::b2_download_private(
+        &state.http_client,
+        &auth,
+        &state.config.b2_bucket,
+        &remote_path,
+    )
+    .await
+    {
+        Ok((bytes, content_type, etag)) => {
+            let mut builder = axum::http::Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, content_type)
+                .header(
+                    header::CACHE_CONTROL,
+                    "public, max-age=31536000, immutable",
+                );
+            if let Some(tag) = etag {
+                builder = builder.header(header::ETAG, tag);
+            }
+            builder
+                .body(axum::body::Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        Err((404, msg)) => (StatusCode::NOT_FOUND, msg).into_response(),
+        Err((_, msg)) => (StatusCode::BAD_GATEWAY, msg).into_response(),
+    }
+}

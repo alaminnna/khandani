@@ -1,0 +1,43 @@
+# Environment & secrets (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+*.env.local
+backend/.env
+admin/.env
+admin/.env.local
+user/.env
+user/.env.local
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+.next/
+**/.next/
+out/
+**/out/
+dist/
+**/dist/
+target/
+**/target/
+*.tsbuildinfo
+
+# Logs & caches
+*.log
+npm-debug.log*
+.vite/
+**/.vite/
+.turbo/
+.cache/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/*
+!.vscode/extensions.json
+.idea/

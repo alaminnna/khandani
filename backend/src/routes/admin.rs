@@ -1,0 +1,912 @@
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::MySqlPool;
+use uuid::Uuid;
+use crate::state::AppState;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: String,
+    pub email: String,
+    pub role: String,
+    pub exp: usize,
+}
+
+fn verify_token(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": { "code": "UNAUTHORIZED", "message": "Missing bearer token" } })),
+            )
+        })?;
+
+    jsonwebtoken::decode::<Claims>(
+        auth,
+        &jsonwebtoken::DecodingKey::from_secret(jwt_secret.as_bytes()),
+        &jsonwebtoken::Validation::default(),
+    )
+    .map(|d| d.claims)
+    .map_err(|_| {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "INVALID_TOKEN", "message": "Invalid or expired token" } })),
+        )
+    })
+}
+
+fn require_owner(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
+    let claims = verify_token(headers, jwt_secret)?;
+    if claims.role != "owner" {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": { "code": "FORBIDDEN", "message": "Owner permission required" } })),
+        ));
+    }
+    Ok(claims)
+}
+
+fn require_pool(state: &AppState) -> Result<&MySqlPool, (StatusCode, Json<Value>)> {
+    state.pool.as_ref().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": { "code": "DB_UNAVAILABLE", "message": "Database not connected" } })),
+        )
+    })
+}
+
+async fn write_audit(pool: &MySqlPool, claims: &Claims, action: &str, resource: &str, diff: Value) {
+    let _ = sqlx::query(
+        "INSERT INTO audit_log (id, actor_id, actor_email, action, resource, diff_json) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&claims.sub)
+    .bind(&claims.email)
+    .bind(action)
+    .bind(resource)
+    .bind(diff.to_string())
+    .execute(pool)
+    .await;
+}
+
+fn db_err(e: impl std::fmt::Display) -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "error": { "code": "DB_ERROR", "message": e.to_string() } })),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 1. Auth — POST /api/v1/admin/login (Argon2 + JWT)
+// ---------------------------------------------------------------------------
+#[derive(Deserialize)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(req): Json<LoginRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let pool = require_pool(&state)?;
+    let email = req.email.trim().to_lowercase();
+
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, name, email, password_hash, role FROM admin_users WHERE email = ? LIMIT 1",
+    )
+    .bind(&email)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((id, name, db_email, password_hash, role)) = row else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "INVALID_CREDENTIALS", "message": "Invalid email or password" } })),
+        ));
+    };
+
+    let parsed = PasswordHash::new(&password_hash).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": { "code": "HASH_ERROR", "message": "Invalid stored hash" } })),
+        )
+    })?;
+
+    if Argon2::default()
+        .verify_password(req.password.as_bytes(), &parsed)
+        .is_err()
+    {
+        let _ = sqlx::query("UPDATE admin_users SET failed_logins = failed_logins + 1 WHERE id = ?")
+            .bind(&id)
+            .execute(pool)
+            .await;
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "INVALID_CREDENTIALS", "message": "Invalid email or password" } })),
+        ));
+    }
+
+    let _ = sqlx::query("UPDATE admin_users SET failed_logins = 0 WHERE id = ?")
+        .bind(&id)
+        .execute(pool)
+        .await;
+
+    let exp = (Utc::now() + Duration::hours(state.config.jwt_ttl_hours)).timestamp() as usize;
+    let claims = Claims {
+        sub: id.clone(),
+        email: db_email.clone(),
+        role: role.clone(),
+        exp,
+    };
+
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "login", "auth", json!({ "email": db_email })).await;
+
+    let must_change_password = req.password == "Khandani@2026";
+
+    Ok(Json(json!({
+        "token": token,
+        "user": {
+            "id": id,
+            "name": name,
+            "email": db_email,
+            "role": role,
+            "must_change_password": must_change_password
+        }
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+pub async fn change_password(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    if req.new_password.trim().len() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "WEAK_PASSWORD", "message": "New password must be at least 8 characters." } })),
+        ));
+    }
+    if req.new_password == "Khandani@2026" {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "DEFAULT_PASSWORD", "message": "Please choose a password different from the default seed password." } })),
+        ));
+    }
+
+    let row: Option<(String,)> = sqlx::query_as("SELECT password_hash FROM admin_users WHERE id = ? LIMIT 1")
+        .bind(&claims.sub)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+
+    let Some((stored_hash,)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "User not found" } })),
+        ));
+    };
+
+    let parsed = PasswordHash::new(&stored_hash).map_err(|_| db_err("Invalid stored hash"))?;
+    if Argon2::default()
+        .verify_password(req.current_password.as_bytes(), &parsed)
+        .is_err()
+    {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "INVALID_PASSWORD", "message": "Current password is incorrect." } })),
+        ));
+    }
+
+    let salt = SaltString::generate(&mut OsRng);
+    let new_hash = Argon2::default()
+        .hash_password(req.new_password.as_bytes(), &salt)
+        .map_err(|e| db_err(e.to_string()))?
+        .to_string();
+
+    sqlx::query("UPDATE admin_users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(&claims.sub)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+    write_audit(pool, &claims, "change_password", "auth", json!({})).await;
+    Ok(Json(json!({ "changed": true, "must_change_password": false })))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Products CRUD
+// ---------------------------------------------------------------------------
+pub async fn list_products(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _c = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32, String)>(
+        "SELECT id, name, name_bn, slug, sku, base_price_bdt, status FROM products ORDER BY created_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, name_bn, slug, sku, base_price_bdt, status)| {
+            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "base_price_bdt": base_price_bdt, "status": status })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct ProductPatch {
+    pub name: Option<String>,
+    pub name_bn: Option<String>,
+    pub base_price_bdt: Option<i32>,
+    pub status: Option<String>,
+}
+
+pub async fn patch_product(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ProductPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    if let Some(name) = &body.name {
+        sqlx::query("UPDATE products SET name = ? WHERE id = ?").bind(name).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(name_bn) = &body.name_bn {
+        sqlx::query("UPDATE products SET name_bn = ? WHERE id = ?").bind(name_bn).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(price) = body.base_price_bdt {
+        sqlx::query("UPDATE products SET base_price_bdt = ? WHERE id = ?").bind(price).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(status) = &body.status {
+        sqlx::query("UPDATE products SET status = ? WHERE id = ?").bind(status).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+
+    write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "base_price_bdt": body.base_price_bdt, "status": body.status })).await;
+    Ok(Json(json!({ "updated": true, "id": id })))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Categories CRUD
+// ---------------------------------------------------------------------------
+pub async fn list_categories(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _c = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool)>(
+        "SELECT id, name, name_bn, slug, sort, show_on_website FROM categories ORDER BY sort ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, name_bn, slug, sort, show_on_website)| {
+            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show_on_website })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct CategoryPatch {
+    pub name: Option<String>,
+    pub name_bn: Option<String>,
+    pub sort: Option<i32>,
+    pub show_on_website: Option<bool>,
+}
+
+pub async fn patch_category(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<CategoryPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    if let Some(n) = &body.name { sqlx::query("UPDATE categories SET name = ? WHERE id = ?").bind(n).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(nb) = &body.name_bn { sqlx::query("UPDATE categories SET name_bn = ? WHERE id = ?").bind(nb).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(s) = body.sort { sqlx::query("UPDATE categories SET sort = ? WHERE id = ?").bind(s).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(sw) = body.show_on_website { sqlx::query("UPDATE categories SET show_on_website = ? WHERE id = ?").bind(sw).bind(&id).execute(pool).await.map_err(db_err)?; }
+    write_audit(pool, &claims, "update", &format!("categories/{id}"), json!({})).await;
+    Ok(Json(json!({ "updated": true, "id": id })))
+}
+
+// ---------------------------------------------------------------------------
+// 4. Coupons CRUD (Owner-only writes, authenticated read)
+// ---------------------------------------------------------------------------
+pub async fn list_coupons(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _c = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, i32, i32, i32, i32, bool, String)>(
+        "SELECT id, code, type, value, min_order_bdt, usage_limit, used_count, active, CAST(expiry_date AS CHAR) FROM coupons ORDER BY created_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, code, ctype, value, min_order_bdt, usage_limit, used_count, active, expiry_date)| {
+            json!({ "id": id, "code": code, "type": ctype, "value": value, "min_order_bdt": min_order_bdt, "usage_limit": usage_limit, "used_count": used_count, "active": active, "expiry_date": expiry_date })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct CreateCouponInput {
+    pub code: String,
+    pub r#type: String,
+    pub value: i32,
+    pub min_order_bdt: Option<i32>,
+    pub expiry_date: Option<String>,
+    pub usage_limit: Option<i32>,
+    pub active: Option<bool>,
+}
+
+pub async fn create_coupon(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<CreateCouponInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let id = format!("cpn-{}", &Uuid::new_v4().to_string()[..8]);
+    let code = body.code.trim().to_uppercase();
+    let expiry = body.expiry_date.unwrap_or_else(|| "2027-06-30".to_string());
+
+    sqlx::query(
+        "INSERT INTO coupons (id, code, type, value, min_order_bdt, expiry_date, usage_limit, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&code)
+    .bind(&body.r#type)
+    .bind(body.value)
+    .bind(body.min_order_bdt.unwrap_or(0))
+    .bind(&expiry)
+    .bind(body.usage_limit.unwrap_or(100))
+    .bind(body.active.unwrap_or(true))
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "create", &format!("coupons/{code}"), json!({ "value": body.value })).await;
+    Ok(Json(json!({ "id": id, "code": code, "type": body.r#type, "value": body.value, "min_order_bdt": body.min_order_bdt.unwrap_or(0), "expiry_date": expiry, "usage_limit": body.usage_limit.unwrap_or(100), "used_count": 0, "active": body.active.unwrap_or(true) })))
+}
+
+pub async fn delete_coupon(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query("DELETE FROM coupons WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+    write_audit(pool, &claims, "delete", &format!("coupons/{id}"), json!({})).await;
+    Ok(Json(json!({ "deleted": true })))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Reviews Moderation CRUD
+// ---------------------------------------------------------------------------
+pub async fn list_reviews(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _c = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, i8, String, String, Option<String>)>(
+        "SELECT id, product_id, author_name, phone, rating, body, status, admin_reply FROM reviews ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, product_id, author_name, phone, rating, body, status, admin_reply)| {
+            json!({ "id": id, "product_id": product_id, "author_name": author_name, "phone": phone, "rating": rating, "body": body, "status": status, "admin_reply": admin_reply })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct ReviewPatch {
+    pub status: Option<String>,
+    pub admin_reply: Option<String>,
+}
+
+pub async fn patch_review(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<ReviewPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    if let Some(st) = &body.status {
+        sqlx::query("UPDATE reviews SET status = ? WHERE id = ?").bind(st).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(rep) = &body.admin_reply {
+        sqlx::query("UPDATE reviews SET admin_reply = ? WHERE id = ?").bind(rep).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    write_audit(pool, &claims, "update", &format!("reviews/{id}"), json!({ "status": body.status })).await;
+    Ok(Json(json!({ "updated": true, "id": id })))
+}
+
+// ---------------------------------------------------------------------------
+// 6. Pages, Hero Slides, Settings & Delivery (Owner-only for Settings/Delivery)
+// ---------------------------------------------------------------------------
+#[derive(Deserialize)]
+pub struct PagePatch {
+    pub title_bn: String,
+    pub title_en: String,
+    pub body_bn: String,
+    pub body_en: String,
+}
+
+pub async fn upsert_page(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Json(body): Json<PagePatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query(
+        "INSERT INTO pages (slug, title_bn, title_en, body_bn, body_en) VALUES (?, ?, ?, ?, ?) \
+         ON DUPLICATE KEY UPDATE title_bn = VALUES(title_bn), title_en = VALUES(title_en), body_bn = VALUES(body_bn), body_en = VALUES(body_en)",
+    )
+    .bind(&slug)
+    .bind(&body.title_bn)
+    .bind(&body.title_en)
+    .bind(&body.body_bn)
+    .bind(&body.body_en)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    write_audit(pool, &claims, "upsert", &format!("pages/{slug}"), json!({})).await;
+    Ok(Json(json!({ "saved": true, "slug": slug })))
+}
+
+pub async fn patch_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query(
+        "INSERT INTO settings (`key`, value_json) VALUES ('store', ?) ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)",
+    )
+    .bind(body.to_string())
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    write_audit(pool, &claims, "update", "settings/store", json!({})).await;
+    Ok(Json(json!({ "saved": true })))
+}
+
+pub async fn patch_delivery_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query(
+        "INSERT INTO settings (`key`, value_json) VALUES ('delivery', ?) ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)",
+    )
+    .bind(body.to_string())
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    write_audit(pool, &claims, "update", "settings/delivery", json!({})).await;
+    Ok(Json(json!({ "saved": true })))
+}
+
+pub async fn list_hero_slides(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _c = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool)>(
+        "SELECT id, title_en, title_bn, image, sort_order, active FROM hero_slides ORDER BY sort_order ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, title_en, title_bn, image, sort_order, active)| {
+            json!({ "id": id, "title_en": title_en, "title_bn": title_bn, "image": image, "order": sort_order, "active": active })
+        })
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct HeroPatch {
+    pub title_en: Option<String>,
+    pub title_bn: Option<String>,
+    pub active: Option<bool>,
+}
+
+pub async fn patch_hero_slide(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<HeroPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    if let Some(te) = &body.title_en { sqlx::query("UPDATE hero_slides SET title_en = ? WHERE id = ?").bind(te).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(tb) = &body.title_bn { sqlx::query("UPDATE hero_slides SET title_bn = ? WHERE id = ?").bind(tb).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(act) = body.active { sqlx::query("UPDATE hero_slides SET active = ? WHERE id = ?").bind(act).bind(&id).execute(pool).await.map_err(db_err)?; }
+    write_audit(pool, &claims, "update", &format!("hero_slides/{id}"), json!({})).await;
+    Ok(Json(json!({ "updated": true, "id": id })))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Existing Ops Endpoints (Orders, Servers, Jobs, Audit Log)
+// ---------------------------------------------------------------------------
+pub async fn get_configured_servers(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    Ok(Json(json!({
+        "instance_id": state.config.instance_id,
+        "site_id": state.config.site_id,
+        "server_urls": state.config.server_urls,
+        "max_supported_instances": 4,
+    })))
+}
+
+pub async fn get_jobs(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, i32, Option<String>)>(
+        "SELECT id, job_type, status, attempts, last_error FROM jobs ORDER BY created_at DESC LIMIT 50",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, job_type, status, attempts, last_error)| {
+            json!({ "id": id, "job_type": job_type, "status": status, "attempts": attempts, "last_error": last_error })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+pub async fn get_audit_log(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(
+        "SELECT id, actor_email, action, resource FROM audit_log ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, actor_email, action, resource)| {
+            json!({ "id": id, "actor_email": actor_email, "action": action, "resource": resource })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+pub async fn get_orders(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32)>(
+        "SELECT id, order_number, customer_name, phone, status, total FROM orders ORDER BY created_at DESC LIMIT 50",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, order_number, customer_name, phone, status, total)| {
+            json!({ "id": id, "order_number": order_number, "customer_name": customer_name, "phone": phone, "status": status, "total": total })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "total": items.len() })))
+}
+
+// ---------------------------------------------------------------------------
+// Media Library (Backblaze B2 Native API + Zero-Egress TiDB Metadata)
+// ---------------------------------------------------------------------------
+
+pub async fn list_media(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, String, String, i64, Option<i32>, Option<i32>, String, Option<String>, String)>(
+        "SELECT id, filename, url, size_bytes, width, height, mime_type, alt, CAST(created_at AS CHAR) FROM media ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, filename, url, size_bytes, width, height, mime_type, alt, uploaded_at)| {
+            json!({
+                "id": id,
+                "filename": filename,
+                "url": url,
+                "size_bytes": size_bytes,
+                "width": width,
+                "height": height,
+                "mime_type": mime_type,
+                "alt": alt.unwrap_or_default(),
+                "used_in": [],
+                "uploaded_at": uploaded_at
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "total": items.len() })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct UploadMediaRequest {
+    pub filename: String,
+    pub content_base64: String,
+    pub alt: Option<String>,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+}
+
+pub async fn upload_media(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<UploadMediaRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    let clean_b64 = body
+        .content_base64
+        .split(',')
+        .last()
+        .unwrap_or(&body.content_base64);
+    let bytes = B64.decode(clean_b64).map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid base64 image payload" })),
+        )
+    })?;
+    let mime = crate::services::media::validate_image_magic(&bytes).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Unsupported file type or exceeds 10 MB limit" })),
+        )
+    })?;
+    let safe_name = body
+        .filename
+        .trim()
+        .replace("..", "")
+        .replace(['/', '\\'], "_");
+    let size_bytes = bytes.len() as i64;
+
+    // Dedupe by filename + byte size before hitting B2
+    if let Ok(Some((id, filename, url, existing_size))) = sqlx::query_as::<_, (String, String, String, i64)>(
+        "SELECT id, filename, url, size_bytes FROM media WHERE filename = ? AND size_bytes = ? LIMIT 1",
+    )
+    .bind(&safe_name)
+    .bind(size_bytes)
+    .fetch_optional(pool)
+    .await
+    {
+        return Ok(Json(json!({
+            "id": id,
+            "filename": filename,
+            "url": url,
+            "size_bytes": existing_size,
+            "mime_type": mime,
+            "deduped": true
+        })));
+    }
+
+    let remote_path = format!("images/{safe_name}");
+    let auth = crate::services::media::b2_authorize(
+        &state.http_client,
+        &state.config.b2_key_id,
+        &state.config.b2_application_key,
+        &state.config.b2_bucket_id,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    crate::services::media::b2_upload_bytes(&state.http_client, &auth, &remote_path, mime, bytes)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    let id = format!("media-{}", uuid::Uuid::new_v4().simple());
+    let public_url = crate::services::media::build_b2_public_url(
+        &state.config.b2_public_cdn_base,
+        &remote_path,
+    );
+    sqlx::query(
+        "INSERT INTO media (id, filename, url, size_bytes, width, height, mime_type, alt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&safe_name)
+    .bind(&public_url)
+    .bind(size_bytes)
+    .bind(body.width)
+    .bind(body.height)
+    .bind(mime)
+    .bind(body.alt.unwrap_or_default())
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "media.upload", &safe_name, json!({ "size_bytes": size_bytes })).await;
+    Ok(Json(json!({
+        "id": id,
+        "filename": safe_name,
+        "url": public_url,
+        "size_bytes": size_bytes,
+        "mime_type": mime,
+        "deduped": false
+    })))
+}
+
+pub async fn preview_media(
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let (filename,): (String,) = sqlx::query_as("SELECT filename FROM media WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({ "error": "Media not found" }))))?;
+
+    let auth = crate::services::media::b2_authorize(
+        &state.http_client,
+        &state.config.b2_key_id,
+        &state.config.b2_application_key,
+        &state.config.b2_bucket_id,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    let remote_path = format!("images/{filename}");
+    let signed_url = crate::services::media::b2_signed_preview_url(
+        &state.http_client,
+        &auth,
+        &state.config.b2_bucket,
+        &remote_path,
+        3600,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    Ok(Json(json!({ "id": id, "filename": filename, "preview_url": signed_url, "expires_in": 3600 })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PatchMediaAltRequest {
+    pub alt: String,
+}
+
+pub async fn patch_media(
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    State(state): State<AppState>,
+    Json(body): Json<PatchMediaAltRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query("UPDATE media SET alt = ? WHERE id = ?")
+        .bind(&body.alt)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    write_audit(pool, &claims, "media.alt", &id, json!({ "alt": body.alt })).await;
+    Ok(Json(json!({ "id": id, "alt": body.alt })))
+}
+
+pub async fn delete_media(
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let (filename,): (String,) = sqlx::query_as("SELECT filename FROM media WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({ "error": "Media not found" }))))?;
+
+    let auth = crate::services::media::b2_authorize(
+        &state.http_client,
+        &state.config.b2_key_id,
+        &state.config.b2_application_key,
+        &state.config.b2_bucket_id,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    let remote_path = format!("images/{filename}");
+    let deleted_versions =
+        crate::services::media::b2_delete_by_name(&state.http_client, &auth, &remote_path)
+            .await
+            .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
+
+    sqlx::query("DELETE FROM media WHERE id = ?")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    write_audit(pool, &claims, "media.delete", &filename, json!({ "b2_versions_deleted": deleted_versions })).await;
+    Ok(Json(json!({ "deleted": true, "id": id, "b2_versions_deleted": deleted_versions })))
+}

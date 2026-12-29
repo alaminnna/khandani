@@ -1,0 +1,159 @@
+import type { Metadata, Viewport } from 'next';
+import { Baloo_Da_2, Hind_Siliguri, Space_Mono } from 'next/font/google';
+import { Toaster } from 'sonner';
+import './globals.css';
+import { getCategories, getPublicSettings } from '@/lib/api-server';
+import { SiteHeader } from '@/components/SiteHeader';
+import { SiteFooter } from '@/components/SiteFooter';
+import { BottomNav } from '@/components/BottomNav';
+import { AnalyticsScripts } from '@/components/AnalyticsScripts';
+import { ConsentBanner } from '@/components/ConsentBanner';
+import { JsonLd } from '@/components/JsonLd';
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: 'cover',
+  themeColor: '#0B2E1F',
+};
+
+const hindSiliguri = Hind_Siliguri({
+  subsets: ['bengali', 'latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-hind-siliguri',
+  display: 'swap',
+});
+
+const balooDa2 = Baloo_Da_2({
+  subsets: ['bengali', 'latin'],
+  weight: ['500', '600', '700', '800'],
+  variable: '--font-baloo-da-2',
+  display: 'swap',
+});
+
+const spaceMono = Space_Mono({
+  subsets: ['latin'],
+  weight: ['400', '700'],
+  variable: '--font-space-mono',
+  display: 'swap',
+});
+
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getPublicSettings();
+  const baseUrl = settings.canonical_domain;
+  return {
+    metadataBase: new URL(baseUrl),
+    title: {
+      default: settings.seo_title_bn,
+      template: `%s | ${settings.site_name}`,
+    },
+    description: settings.seo_description_bn,
+    openGraph: {
+      type: 'website',
+      locale: 'bn_BD',
+      siteName: settings.site_name,
+      images: ['/images/202612291111_hero-banner_optimized.jpg'],
+    },
+    twitter: {
+      card: 'summary_large_image',
+    },
+    verification: settings.gsc_verification
+      ? { google: settings.gsc_verification }
+      : undefined,
+    alternates: {
+      canonical: '/',
+      languages: {
+        bn: '/',
+        en: '/?lang=en',
+      },
+    },
+  };
+}
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const [settings, categories] = await Promise.all([
+    getPublicSettings(),
+    getCategories(),
+  ]);
+
+  const orgSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: settings.site_name,
+    url: settings.canonical_domain,
+    logo: `${settings.canonical_domain}${settings.logo}`,
+    telephone: settings.support_phone,
+    sameAs: [settings.facebook].filter(Boolean),
+  };
+
+  const websiteSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: settings.site_name,
+    url: settings.canonical_domain,
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: `${settings.canonical_domain}/products?search={search_term_string}`,
+      'query-input': 'required name=search_term_string',
+    },
+  };
+
+  return (
+    <html
+      lang="bn"
+      suppressHydrationWarning
+      className={`${hindSiliguri.variable} ${balooDa2.variable} ${spaceMono.variable}`}
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var r=localStorage.getItem('kf_user_theme_v1');var t=r?JSON.parse(r).state&&JSON.parse(r).state.theme:null;if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}if(t==='dark')document.documentElement.classList.add('dark');}catch(e){}})();`,
+          }}
+        />
+      </head>
+      <body className="flex min-h-[100svh] flex-col">
+        <JsonLd data={orgSchema} />
+        <JsonLd data={websiteSchema} />
+        <AnalyticsScripts settings={settings} />
+        {settings.maintenance_mode ? (
+          <main className="flex flex-1 flex-col items-center justify-center px-6 py-20 text-center space-y-4">
+            <img
+              src={settings.logo}
+              alt={settings.site_name}
+              width={64}
+              height={64}
+              className="h-16 w-16 rounded-full border border-border bg-white object-contain p-1"
+            />
+            <h1 className="font-bn text-2xl sm:text-3xl font-bold text-foreground">
+              {settings.maintenance_message_bn || 'ওয়েবসাইট সাময়িকভাবে রক্ষণাবেক্ষণে আছে'}
+            </h1>
+            <p className="max-w-md font-bn text-sm text-muted-foreground">
+              {settings.maintenance_message_en ||
+                'We are performing quick maintenance. Please call us directly to place an order.'}
+            </p>
+            <a
+              href={`tel:${settings.support_phone.replace(/\s/g, '')}`}
+              className="inline-flex h-11 items-center rounded-xl bg-[#0B2E1F] px-6 font-mono text-sm font-semibold text-[#E3B341]"
+            >
+              {settings.support_phone}
+            </a>
+          </main>
+        ) : (
+          <>
+            <SiteHeader settings={settings} categories={categories} />
+            <main className="flex-1">{children}</main>
+            <SiteFooter settings={settings} categories={categories} />
+            <BottomNav
+              supportPhone={settings.support_phone}
+              callButtonEnabled={settings.call_button_enabled ?? true}
+            />
+            <ConsentBanner />
+          </>
+        )}
+        <Toaster position="top-right" richColors />
+      </body>
+    </html>
+  );
+}

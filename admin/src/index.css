@@ -1,0 +1,173 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 42 36% 95%;          /* #F8F5EE Warm Cream */
+    --foreground: 154 61% 11%;         /* #0B2E1F Deep Forest Ink */
+    --card: 0 0% 100%;                 /* #FFFFFF */
+    --card-foreground: 154 61% 11%;
+    --primary: 154 61% 11%;            /* #0B2E1F Deep Forest Green */
+    --primary-foreground: 40 60% 96%;  /* #FBF6EC */
+    --secondary: 41 31% 91%;           /* #F0EBE0 */
+    --secondary-foreground: 154 45% 15%;
+    --muted: 41 31% 91%;               /* #F0EBE0 */
+    --muted-foreground: 113 4% 37%;    /* #5B625A WCAG AA */
+    --accent: 41 66% 92%;              /* soft mustard tint */
+    --accent-foreground: 38 78% 28%;
+    --gold: 39 67% 55%;                /* #D9A441 Mustard Gold */
+    --destructive: 0 72% 42%;          /* #B91C1C */
+    --destructive-foreground: 0 0% 100%;
+    --success: 161 94% 24%;            /* #047857 */
+    --border: 40 31% 84%;              /* #E3DAC8 */
+    --input: 40 28% 81%;
+    --ring: 39 67% 55%;                /* #D9A441 focus ring */
+    --radius: 0.75rem;                 /* 12px base */
+  }
+
+  .dark {
+    --background: 154 54% 6%;          /* #071710 Deep Forest Night */
+    --foreground: 40 38% 93%;          /* #F4F0E6 */
+    --card: 152 45% 9%;                /* #0D2218 Pine Surface */
+    --card-foreground: 40 38% 93%;
+    --primary: 153 55% 24%;            /* #1B5E40 */
+    --primary-foreground: 40 60% 96%;
+    --secondary: 154 36% 12%;          /* #122B20 */
+    --secondary-foreground: 40 32% 90%;
+    --muted: 154 36% 12%;              /* #122B20 */
+    --muted-foreground: 147 9% 63%;    /* #96A89E */
+    --accent: 41 44% 18%;
+    --accent-foreground: 42 78% 68%;
+    --gold: 42 75% 57%;                /* #E3B341 */
+    --destructive: 0 84% 60%;          /* #EF4444 */
+    --destructive-foreground: 0 0% 100%;
+    --success: 158 64% 52%;            /* #34D399 */
+    --border: 153 36% 17%;             /* #1B3A2C */
+    --input: 153 32% 20%;
+    --ring: 42 75% 57%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  ::selection {
+    background: rgba(217, 164, 65, 0.28);
+    color: inherit;
+  }
+
+  .dark img:not([alt*='logo' i]):not([alt*='Khandani Foods']) {
+    filter: brightness(0.93) contrast(1.04);
+  }
+
+  /* Custom themed scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.5);
+  }
+
+  @media (min-width: 1024px) {
+    body {
+      padding-bottom: 0;
+    }
+  }
+}
+
+.font-mono {
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.shadow-soft {
+  box-shadow: 0 1px 3px rgba(11, 46, 31, 0.06), 0 4px 12px rgba(11, 46, 31, 0.04);
+}
+
+.dark .shadow-soft {
+  box-shadow: 0 0 0 1px rgba(27, 58, 44, 0.6), 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+/* Smooth GPU-only transitions */
+@keyframes adm-fade-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes adm-slide-up {
+  from { opacity: 0; transform: translate3d(0, 100%, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes adm-badge-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+
+@keyframes adm-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.adm-shimmer {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 25%,
+    hsl(var(--muted-foreground) / 0.14) 50%,
+    hsl(var(--muted)) 75%
+  );
+  background-size: 200% 100%;
+  animation: adm-shimmer 1.4s ease-in-out infinite;
+}
+
+.animate-adm-in {
+  animation: adm-fade-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-adm-sheet {
+  animation: adm-slide-up 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-adm-pop {
+  animation: adm-badge-pop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-adm-in,
+  .animate-adm-sheet,
+  .animate-adm-pop {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+    color: black !important;
+    padding: 0 !important;
+  }
+}

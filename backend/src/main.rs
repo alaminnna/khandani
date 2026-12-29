@@ -1,0 +1,142 @@
+mod config;
+mod routes;
+mod services;
+mod state;
+
+use std::net::SocketAddr;
+use std::sync::{atomic::AtomicUsize, Arc};
+use std::time::Instant;
+use axum::{
+    http::{HeaderValue, Method},
+    routing::{get, post},
+    Router,
+};
+use sqlx::mysql::MySqlPoolOptions;
+use tower_http::{
+    compression::CompressionLayer,
+    cors::{Any, CorsLayer},
+    trace::TraceLayer,
+};
+use tracing::info;
+
+use crate::config::Config;
+use crate::state::AppState;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "khandani_backend=info,tower_http=info".into()),
+        )
+        .init();
+
+    let cfg = Config::from_env();
+
+    let pool = match MySqlPoolOptions::new()
+        .max_connections(cfg.db_max_connections)
+        .connect_lazy(&cfg.database_url)
+    {
+        Ok(p) => {
+            info!("Configured TiDB/MySQL lazy pool (max {} connections)", cfg.db_max_connections);
+            let p_seed = p.clone();
+            tokio::spawn(async move {
+                services::seed::run_seed_if_connected(&p_seed).await;
+            });
+            services::jobs::spawn_jobs_worker(p.clone());
+            Some(p)
+        }
+        Err(e) => {
+            tracing::warn!("Database pool skipped (check DATABASE_URL): {e}");
+            None
+        }
+    };
+
+    let state = AppState {
+        config: cfg.clone(),
+        pool,
+        started_at: Instant::now(),
+        active_ws: Arc::new(AtomicUsize::new(0)),
+        http_client: reqwest::Client::new(),
+        b2_auth_cache: Arc::new(tokio::sync::RwLock::new(None)),
+    };
+
+    let origins: Vec<HeaderValue> = cfg
+        .allowed_origins
+        .iter()
+        .filter_map(|o| o.parse::<HeaderValue>().ok())
+        .collect();
+
+    let cors = if origins.is_empty() {
+        CorsLayer::new().allow_origin(Any).allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+    } else {
+        CorsLayer::new()
+            .allow_origin(origins)
+            .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+            .allow_headers(Any)
+    };
+
+    let api = Router::new()
+        .route("/settings", get(routes::public::get_settings))
+        .route("/settings/public", get(routes::public::get_settings))
+        .route("/settings/delivery", get(routes::public::get_delivery_settings))
+        .route("/categories", get(routes::public::get_categories))
+        .route("/products", get(routes::public::get_products))
+        .route("/products/{slug}", get(routes::public::get_product_by_slug))
+        .route("/hero-slides", get(routes::public::get_hero_slides))
+        .route("/media/{filename}", get(routes::public::get_media_proxy))
+        .route("/pages/{slug}", get(routes::public::get_page_by_slug))
+        .route("/delivery/quote", post(routes::public::quote_delivery))
+        .route("/coupons/validate", post(routes::public::validate_coupon))
+        .route("/orders", post(routes::public::create_order))
+        // Admin Auth & Full CRUD (JWT + Owner 403 enforcement)
+        .route("/admin/login", post(routes::admin::login))
+        .route("/admin/auth/change-password", post(routes::admin::change_password))
+        .route("/admin/orders", get(routes::admin::get_orders))
+        .route("/admin/products", get(routes::admin::list_products))
+        .route("/admin/products/{id}", axum::routing::patch(routes::admin::patch_product))
+        .route("/admin/categories", get(routes::admin::list_categories))
+        .route("/admin/categories/{id}", axum::routing::patch(routes::admin::patch_category))
+        .route("/admin/coupons", get(routes::admin::list_coupons).post(routes::admin::create_coupon))
+        .route("/admin/coupons/{id}", axum::routing::delete(routes::admin::delete_coupon))
+        .route("/admin/reviews", get(routes::admin::list_reviews))
+        .route("/admin/reviews/{id}", axum::routing::patch(routes::admin::patch_review))
+        .route("/admin/pages/{slug}", axum::routing::patch(routes::admin::upsert_page))
+        .route("/admin/hero-slides", get(routes::admin::list_hero_slides))
+        .route("/admin/hero-slides/{id}", axum::routing::patch(routes::admin::patch_hero_slide))
+        .route("/admin/settings", axum::routing::patch(routes::admin::patch_settings))
+        .route("/admin/delivery/settings", axum::routing::patch(routes::admin::patch_delivery_settings))
+        .route("/admin/media", get(routes::admin::list_media).post(routes::admin::upload_media))
+        .route("/admin/media/{id}", axum::routing::patch(routes::admin::patch_media).delete(routes::admin::delete_media))
+        .route("/admin/media/{id}/preview", get(routes::admin::preview_media))
+        .route("/admin/servers", get(routes::admin::get_configured_servers))
+        .route("/admin/jobs", get(routes::admin::get_jobs))
+        .route("/admin/audit-log", get(routes::admin::get_audit_log));
+
+    let app = Router::new()
+        .route("/health", get(routes::health::health_check))
+        .route("/ws/monitor", get(routes::monitor::ws_monitor))
+        .nest("/api/v1", api)
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+        .layer(cors)
+        .with_state(state);
+
+    let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port)
+        .parse()
+        .expect("Valid HOST:PORT address");
+    info!(
+        "Khandani Foods Backend [{}] listening on http://{} (servers: {})",
+        cfg.instance_id,
+        addr,
+        cfg.server_urls.len()
+    );
+
+    let listener = tokio::net::TcpListener::bind(addr).await.expect("Bind failed");
+    axum::serve(listener, app).await.expect("Server error");
+}
