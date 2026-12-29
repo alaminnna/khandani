@@ -12,11 +12,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = (settings.canonical_domain || 'https://khandanifood.bd').replace(/\/+$/, '');
   const now = new Date();
 
+  const activeCategorySlugs = new Set(
+    products
+      .filter((p) => p.status === 'Active')
+      .map((p) => p.category_slug)
+      .filter(Boolean)
+  );
+
   return [
     { url: `${base}/`, lastModified: now, changeFrequency: 'daily', priority: 1 },
     { url: `${base}/products`, lastModified: now, changeFrequency: 'daily', priority: 0.9 },
     ...categories
-      .filter((c) => c.show_on_website)
+      .filter((c) => c.show_on_website && activeCategorySlugs.has(c.slug))
       .map((c) => ({
         url: `${base}/category/${c.slug}`,
         lastModified: now,

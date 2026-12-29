@@ -15,7 +15,7 @@ export default async function HomePage() {
 
   const heroItems = [
     {
-      image: mainSlide?.image || '/images/202612291111_hero-banner_optimized.jpg',
+      image: mainSlide?.image || '/images/202612291111_hero-banner_optimized.webp',
       alt: 'Khandani Foods cold-pressed mustard oil hero banner',
     },
     {
@@ -27,7 +27,7 @@ export default async function HomePage() {
       alt: 'Khandani Foods handpicked premium dates',
     },
     {
-      image: '/images/202611181036_product-5l-card.png',
+      image: '/images/202611181036_product-5l-card.webp',
       alt: 'Khandani Mustard Oil 5L family jar',
     },
   ];

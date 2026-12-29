@@ -1,0 +1,31 @@
+# Khandani Foods (খানদানী ফুডস)
+
+> Authentic Bangladeshi food e-commerce brand offering cold-pressed mustard oil (ঘানি ভাঙা খাঁটি সরিষার তেল) and handpicked premium dates (প্রিমিয়াম খেজুর) with nationwide cash-on-delivery across Bangladesh.
+
+- Website: https://khandanifood.bd
+- Phone / Order Hotline: +880 18 9631 5082
+- Location: Dhaka, Bangladesh
+- Facebook: https://www.facebook.com/food.khandani
+- Payment: Cash on Delivery (COD) nationwide
+
+## Active Products & Pricing (BDT)
+
+- [Khandani Mustard Oil](https://khandanifood.bd/products/khandani-mustard-oil) — 1L: ৳300 (regular ৳340), 2L: ৳600 (regular ৳680), 5L: ৳1,450 (regular ৳1,700)
+- [Premium Dates](https://khandanifood.bd/products/premium-dates) — 1kg: ৳1,000 (regular ৳1,200), 2kg: ৳1,900 (regular ৳2,400), 3kg: ৳2,800 (regular ৳3,600), 4kg: ৳3,700 (regular ৳4,800), 5kg: ৳4,600 (regular ৳6,000), 10kg: ৳9,000 (regular ৳12,000)
+
+## Delivery Policy (Weight-Based, Bangladesh)
+
+- Inside Dhaka City: up to 0.5kg ৳70, 1kg ৳85, 2kg ৳105, 3kg ৳125, 5kg ৳170 (+৳25/kg extra)
+- Dhaka Suburbs (Savar, Keraniganj, Gazipur, Narayanganj): 0.5–1kg ৳115, 2kg ৳135, 3kg ৳155, 5kg ৳200 (+৳25/kg extra)
+- Outside Dhaka: up to 0.5kg ৳125, 1kg ৳145, 2kg ৳165, 3kg ৳185, 5kg ৳230 (+৳25/kg extra)
+- Free delivery threshold: orders of ৳3,000 or more qualify for free delivery up to 5kg (extra weight above 5kg charged at ৳25/kg)
+
+## Key Pages
+
+- [All Products](https://khandanifood.bd/products)
+- [Mustard Oil Category](https://khandanifood.bd/category/mustard-oil)
+- [Dates Category](https://khandanifood.bd/category/dates)
+- [About Khandani Foods](https://khandanifood.bd/about)
+- [Delivery & Return Policy](https://khandanifood.bd/delivery-return)
+- [Contact Us](https://khandanifood.bd/contact)
+- [Privacy Policy](https://khandanifood.bd/privacy)

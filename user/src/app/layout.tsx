@@ -13,8 +13,6 @@ import { JsonLd } from '@/components/JsonLd';
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   themeColor: '#0B2E1F',
 };
@@ -52,9 +50,10 @@ export async function generateMetadata(): Promise<Metadata> {
     description: settings.seo_description_bn,
     openGraph: {
       type: 'website',
+      url: baseUrl,
       locale: 'bn_BD',
       siteName: settings.site_name,
-      images: ['/images/202612291111_hero-banner_optimized.jpg'],
+      images: ['/images/202612291111_hero-banner_optimized.webp'],
     },
     twitter: {
       card: 'summary_large_image',
@@ -83,7 +82,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     '@type': 'Organization',
     name: settings.site_name,
     url: settings.canonical_domain,
-    logo: `${settings.canonical_domain}${settings.logo}`,
+    logo: settings.logo.startsWith('http')
+      ? settings.logo
+      : `${settings.canonical_domain}${settings.logo.startsWith('/') ? '' : '/'}${settings.logo}`,
     telephone: settings.support_phone,
     sameAs: [settings.facebook].filter(Boolean),
   };
