@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLangStore } from '@/stores/langStore';
+import { playFeedback } from '@/lib/feedback';
 import { cn, formatBdt } from '@/lib/utils';
 
 const API_BASE = (
@@ -469,7 +470,20 @@ function TrackInner() {
               </span>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  playFeedback('print');
+                  const onAfterPrint = () => {
+                    playFeedback('success');
+                    window.removeEventListener('afterprint', onAfterPrint);
+                  };
+                  window.addEventListener('afterprint', onAfterPrint);
+                  try {
+                    window.print();
+                  } catch {
+                    playFeedback('error');
+                    window.removeEventListener('afterprint', onAfterPrint);
+                  }
+                }}
                 className="no-print inline-flex h-8 items-center gap-1 rounded-lg border border-[#E6DAC6] bg-[#FBF6EC] px-2.5 text-xs font-bn font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD]"
               >
                 <Printer className="h-3.5 w-3.5" />
