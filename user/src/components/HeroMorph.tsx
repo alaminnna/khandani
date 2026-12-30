@@ -183,13 +183,18 @@ export function HeroMorph({
           <div className="absolute inset-0 z-[2]">
             <MorphSlider
               items={resolvedSlides}
-              intensity={0.42}
-              aberration={0.2}
-              drift={0.25}
+              transition="melt"
+              duration={1.1}
+              intensity={0.55}
+              scale={2.4}
+              aberration={0.35}
+              drift={0.4}
               autoplay={autoplayDelay > 0}
               autoplayDelay={autoplayDelay > 0 ? autoplayDelay : 5}
               loop
               radius={0}
+              overlayColor="#0B2E1F"
+              showCaptions={false}
               showControls
               showIndicators
               onIndexChange={setIndex}
