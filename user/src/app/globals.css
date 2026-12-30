@@ -321,6 +321,134 @@
   will-change: transform, opacity;
 }
 
+/* =====================================================================
+   Dedicated Dark Mode Overrides for Brand Hex Tokens (WCAG AA+)
+   Excludes .print-receipt-only so thermal paper invoice stays white.
+   ===================================================================== */
+.dark :is(.bg-\[\#FFFDFA\], .bg-\[\#FFFDFA\]\/95):not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #0d2218 !important;
+}
+.dark .bg-\[\#FBF6EC\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #0a1d15 !important;
+}
+.dark .bg-\[\#F8F5EE\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #071710 !important;
+}
+.dark .bg-\[\#F3ECDD\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #132d21 !important;
+}
+.dark .bg-\[\#EAE0CA\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #193a2b !important;
+}
+.dark .bg-\[\#F7F0DD\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #11281e !important;
+}
+.dark .bg-white:not(.print-receipt-only):not(.print-receipt-only *):not(header img) {
+  background-color: #0d2218 !important;
+}
+.dark header img[alt*='Khandani'],
+.dark header img[alt*='logo' i] {
+  background-color: #f8f5ee !important;
+}
+.dark .bg-emerald-50:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .bg-emerald-50\/90:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+.dark .bg-amber-50:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: rgba(217, 164, 65, 0.14) !important;
+}
+.dark .bg-red-50:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+/* Primary deep green buttons stand out cleanly on dark pine surfaces */
+.dark .bg-\[\#0B2E1F\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #154631 !important;
+  box-shadow: inset 0 0 0 1px rgba(227, 179, 65, 0.28);
+}
+.dark .hover\:bg-\[\#F3ECDD\]:hover:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #163527 !important;
+}
+.dark .hover\:bg-\[\#EAE0CA\]:hover:not(.print-receipt-only):not(.print-receipt-only *) {
+  background-color: #1c4130 !important;
+}
+
+/* Text contrast fixes (WCAG AA+) */
+.dark .text-\[\#0B2E1F\]:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .text-forest-900:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #f4f0e6 !important;
+}
+.dark .text-\[\#1E3A2F\]:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .text-forest-800:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #d6e2db !important;
+}
+.dark .text-\[\#354B40\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #bacbc1 !important;
+}
+.dark .text-\[\#5B6056\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #a3b3aa !important;
+}
+.dark .text-\[\#6B6F65\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #8ea096 !important;
+}
+.dark .text-emerald-900:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #a7f3d0 !important;
+}
+.dark .text-amber-900:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #fde68a !important;
+}
+.dark .text-red-700:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .text-red-900:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #fca5a5 !important;
+}
+.dark .text-gold-700:not(.print-receipt-only):not(.print-receipt-only *) {
+  color: #e3b341 !important;
+}
+.dark .placeholder\:text-\[\#6B6F65\]::placeholder {
+  color: #7c9086 !important;
+}
+
+/* Borders & Dividers */
+.dark .border-\[\#E6DAC6\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  border-color: #1f4031 !important;
+}
+.dark .border-\[\#D9CFBE\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  border-color: #274d3c !important;
+}
+.dark .border-\[\#ECE3D4\]:not(.print-receipt-only):not(.print-receipt-only *) {
+  border-color: #1b382a !important;
+}
+.dark .border-\[\#0B2E1F\]\/10:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .border-\[\#0B2E1F\]\/20:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .border-\[\#0B2E1F\]\/25:not(.print-receipt-only):not(.print-receipt-only *),
+.dark .border-\[\#0B2E1F\]\/30:not(.print-receipt-only):not(.print-receipt-only *) {
+  border-color: rgba(227, 179, 65, 0.28) !important;
+}
+.dark .divide-\[\#ECE3D4\] > :not([hidden]) ~ :not([hidden]),
+.dark .divide-\[\#E6DAC6\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #1b382a !important;
+}
+.dark .focus\:border-\[\#0B2E1F\]:focus {
+  border-color: #e3b341 !important;
+}
+.dark mark {
+  background-color: rgba(227, 179, 65, 0.25) !important;
+  color: #f8f5ee !important;
+}
+
+/* Dark scrollbars */
+.dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #071710;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #234937;
+  border-radius: 999px;
+}
+
 /* Clean receipt printing via window.print() — hides everything except receipt invoice */
 @media print {
   html,
