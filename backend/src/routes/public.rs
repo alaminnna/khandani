@@ -61,10 +61,10 @@ pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
             "link": "/products",
             "bg_color": "#0B2E1F"
         },
-        "seo_title_bn": "খানদানী ফুডস — খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর",
-        "seo_title_en": "Khandani Foods — Pure Mustard Oil & Premium Dates",
-        "seo_description_bn": "ঐতিহ্যবাহী ঘানিতে ভাঙা খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — সারা দেশে ক্যাশ অন ডেলিভারি।",
-        "seo_description_en": "Pure cold-pressed mustard oil and premium dates delivered nationwide in Bangladesh.",
+        "seo_title_bn": "খানদানী ফুডস — খাঁটি ঘানি ভাঙা সরিষার তেল",
+        "seo_title_en": "Khandani Foods — Pure Cold-Pressed Mustard Oil",
+        "seo_description_bn": "ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L) — আসল ঝাঁজ ও ঘ্রাণ, সারা দেশে ক্যাশ অন ডেলিভারি।",
+        "seo_description_en": "Pure cold-pressed mustard oil (1L/2L/5L) delivered nationwide in Bangladesh with Cash on Delivery.",
         "canonical_domain": "https://khandanifood.bd"
     }))
 }

@@ -5,18 +5,18 @@ import { Bi, DocsHeader, DocsSection } from '@/components/DocsPageShell';
 
 export const metadata: Metadata = {
   title: 'আমাদের সম্পর্কে (About Us) — খানদানী ফুডস',
-  description: 'খানদানী ফুডস — ঐতিহ্যবাহী ঘানি ভাঙা খাঁটি সরিষার তেল ও বাছাইকৃত প্রিমিয়াম খেজুরের বিশ্বস্ত বাংলাদেশি ব্র্যান্ড।',
+  description: 'খানদানী ফুডস — ঐতিহ্যবাহী ঘানি ভাঙা খাঁটি সরিষার তেলের বিশ্বস্ত বাংলাদেশি ব্র্যান্ড।',
   keywords: [
     'খানদানী ফুডস',
     'Khandani Foods Bangladesh',
     'about Khandani Foods',
-    'খাঁটি খাবার ব্র্যান্ড বাংলাদেশ',
+    'খাঁটি সরিষার তেল বাংলাদেশ',
   ],
   alternates: { canonical: '/about' },
   openGraph: {
     url: '/about',
     title: 'আমাদের সম্পর্কে — খানদানী ফুডস',
-    description: 'ভেজালমুক্ত খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — ঢাকা থেকে সারা বাংলাদেশে।',
+    description: 'ভেজালমুক্ত ঘানি ভাঙা খাঁটি সরিষার তেল — ঢাকা থেকে সারা বাংলাদেশে।',
   },
 };
 
@@ -65,20 +65,11 @@ export default function AboutPage() {
           <ul className="list-disc pl-5 space-y-2">
             <li>
               <strong className="text-foreground">
-                <Bi bn="খানদানী সরিষার তেল:" en="Khandani Mustard Oil:" />
+                <Bi bn="খানদানী সরিষার তেল (1L / 2L / 5L):" en="Khandani Mustard Oil (1L / 2L / 5L):" />
               </strong>{' '}
               <Bi
-                bn="ঐতিহ্যবাহী ঘানিতে ভাঙা, ১০০% কেমিক্যালমুক্ত এবং প্রাকৃতিক ঝাঁজ ও ঘ্রাণ অটুট থাকে।"
-                en="Traditionally pressed, 100% chemical-free, preserving the signature natural aroma and pungency."
-              />
-            </li>
-            <li>
-              <strong className="text-foreground">
-                <Bi bn="প্রিমিয়াম খেজুর:" en="Premium Dates:" />
-              </strong>{' '}
-              <Bi
-                bn="বাছাইকৃত নরম ও রসালো খেজুর — পরিবারে খাওয়া কিংবা উপহারের জন্য দারুণ উপযোগী।"
-                en="Carefully selected soft and rich dates — ideal for daily family nourishment or gifting."
+                bn="ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে ভাঙা, ১০০% কেমিক্যালমুক্ত এবং প্রাকৃতিক ঝাঁজ ও ঘ্রাণ অটুট থাকে।"
+                en="Traditionally cold-pressed in a wooden ghani, 100% chemical-free, preserving the signature natural aroma and pungency."
               />
             </li>
           </ul>

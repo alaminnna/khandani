@@ -1,0 +1,184 @@
+{
+  "categories": [
+    {
+      "id": "cat-oil",
+      "image": "https://khandani.onrender.com/api/v1/media/202611181035_product-1l-card.webp",
+      "name": "Mustard Oil",
+      "name_bn": "সরিষার তেল",
+      "show_on_website": true,
+      "slug": "mustard-oil",
+      "sort": 1
+    },
+    {
+      "id": "cat-dates",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "name": "Dates",
+      "name_bn": "খেজুর",
+      "show_on_website": true,
+      "slug": "dates",
+      "sort": 2
+    },
+    {
+      "id": "cat-honey",
+      "image": null,
+      "name": "Pure Honey",
+      "name_bn": "খাঁটি মধু",
+      "show_on_website": true,
+      "slug": "pure-honey",
+      "sort": 3
+    },
+    {
+      "id": "cat-ghee",
+      "image": null,
+      "name": "Ghee",
+      "name_bn": "ঘি",
+      "show_on_website": true,
+      "slug": "ghee",
+      "sort": 4
+    },
+    {
+      "id": "cat-spices",
+      "image": null,
+      "name": "Natural Spices",
+      "name_bn": "প্রাকৃতিক মসলা",
+      "show_on_website": true,
+      "slug": "natural-spices",
+      "sort": 5
+    }
+  ],
+  "exported_at": "2026-12-30T00:20:06.252031500+00:00",
+  "order_items_count": 2,
+  "orders_count": 2,
+  "product_variants": [
+    {
+      "compare_at_bdt": 1200,
+      "id": "var-dates-1k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 1000,
+      "product_id": "prod-dates",
+      "size": "1kg",
+      "sku": "SKU-DATES-1K",
+      "stock": 100
+    },
+    {
+      "compare_at_bdt": 2400,
+      "id": "var-dates-2k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 1900,
+      "product_id": "prod-dates",
+      "size": "2kg",
+      "sku": "SKU-DATES-2K",
+      "stock": 60
+    },
+    {
+      "compare_at_bdt": 3600,
+      "id": "var-dates-3k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 2800,
+      "product_id": "prod-dates",
+      "size": "3kg",
+      "sku": "SKU-DATES-3K",
+      "stock": 40
+    },
+    {
+      "compare_at_bdt": 4800,
+      "id": "var-dates-4k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 3700,
+      "product_id": "prod-dates",
+      "size": "4kg",
+      "sku": "SKU-DATES-4K",
+      "stock": 30
+    },
+    {
+      "compare_at_bdt": 6000,
+      "id": "var-dates-5k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 4600,
+      "product_id": "prod-dates",
+      "size": "5kg",
+      "sku": "SKU-DATES-5K",
+      "stock": 25
+    },
+    {
+      "compare_at_bdt": 12000,
+      "id": "var-dates-10k",
+      "image": "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg",
+      "price_bdt": 9000,
+      "product_id": "prod-dates",
+      "size": "10kg",
+      "sku": "SKU-DATES-10K",
+      "stock": 15
+    },
+    {
+      "compare_at_bdt": 340,
+      "id": "var-oil-1l",
+      "image": "https://khandani.onrender.com/api/v1/media/202611181035_product-1l-card.webp",
+      "price_bdt": 300,
+      "product_id": "prod-oil",
+      "size": "1L",
+      "sku": "KF-OIL-1L",
+      "stock": 118
+    },
+    {
+      "compare_at_bdt": 680,
+      "id": "var-oil-2l",
+      "image": "https://khandani.onrender.com/api/v1/media/202611181035_product-1l-card.webp",
+      "price_bdt": 600,
+      "product_id": "prod-oil",
+      "size": "2L",
+      "sku": "KF-OIL-2L",
+      "stock": 80
+    },
+    {
+      "compare_at_bdt": 1700,
+      "id": "var-oil-5l",
+      "image": "https://khandani.onrender.com/api/v1/media/202611181036_product-5l-card.webp",
+      "price_bdt": 1450,
+      "product_id": "prod-oil",
+      "size": "5L",
+      "sku": "KF-OIL-5L",
+      "stock": 45
+    }
+  ],
+  "products": [
+    {
+      "base_price_bdt": 1000,
+      "category_id": "cat-dates",
+      "id": "prod-dates",
+      "images": [
+        "https://khandani.onrender.com/api/v1/media/202611170946_premiumDates.jpg"
+      ],
+      "name": "Premium Dates",
+      "name_bn": "প্রিমিয়াম খেজুর",
+      "sku": "SKU-DATES",
+      "slug": "premium-dates",
+      "status": "Active"
+    },
+    {
+      "base_price_bdt": 650,
+      "category_id": "cat-honey",
+      "id": "prod-honey",
+      "images": [],
+      "name": "Khandani Honey",
+      "name_bn": "খানদানী মধু",
+      "sku": "KF-HONEY",
+      "slug": "khandani-honey",
+      "status": "Archived"
+    },
+    {
+      "base_price_bdt": 300,
+      "category_id": "cat-oil",
+      "id": "prod-oil",
+      "images": [
+        "https://khandani.onrender.com/api/v1/media/202611181035_product-1l-card.webp",
+        "https://khandani.onrender.com/api/v1/media/202611181036_product-5l-card.webp"
+      ],
+      "name": "Khandani Mustard Oil",
+      "name_bn": "খানদানী সরিষার তেল",
+      "sku": "KF-OIL",
+      "slug": "khandani-mustard-oil",
+      "status": "Active"
+    }
+  ]
+}

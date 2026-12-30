@@ -20,21 +20,20 @@ export async function generateMetadata({
     };
   }
   return {
-    title: 'সব পণ্য (All Products) — খাঁটি সরিষার তেল ও খেজুর',
-    description: 'খানদানী ফুডসের সব খাঁটি পণ্য — ঘানি ভাঙা সরিষার তেল (1L/2L/5L) ও প্রিমিয়াম খেজুর (1kg–10kg) ক্যাশ অন ডেলিভারিতে অর্ডার করুন।',
+    title: 'সব পণ্য (All Products) — খাঁটি ঘানি ভাঙা সরিষার তেল',
+    description: 'খানদানী ফুডসের ঘানি ভাঙা খাঁটি সরিষার তেল (1L/2L/5L) ক্যাশ অন ডেলিভারিতে অর্ডার করুন।',
     keywords: [
       'খানদানী ফুডস পণ্য',
+      'সরিষার তেল',
       'খাঁটি সরিষার তেল দাম',
-      'প্রিমিয়াম খেজুর দাম বাংলাদেশ',
-      'mustard oil price BD',
-      'dates price Bangladesh',
-      'online organic food BD',
+      'sorisar tel dam',
+      'cold pressed mustard oil price BD',
     ],
     alternates: { canonical: '/products' },
     openGraph: {
       url: '/products',
-      title: 'সব পণ্য — খানদানী ফুডস',
-      description: 'ঘানি ভাঙা সরিষার তেল ও প্রিমিয়াম খেজুর — সারা দেশে ক্যাশ অন ডেলিভারি।',
+      title: 'সব পণ্য — খানদানী খাঁটি সরিষার তেল',
+      description: 'ঘানি ভাঙা খাঁটি সরিষার তেল (1L/2L/5L) — সারা দেশে ক্যাশ অন ডেলিভারি।',
     },
   };
 }
