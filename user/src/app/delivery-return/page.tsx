@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     'ডেলিভারি চার্জ বাংলাদেশ',
     'ক্যাশ অন ডেলিভারি ঢাকা',
     'Khandani Foods delivery charge',
-    'cash on delivery mustard oil dates BD',
+    'cash on delivery mustard oil BD',
   ],
   alternates: { canonical: '/delivery-return' },
   openGraph: {

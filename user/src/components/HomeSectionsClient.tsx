@@ -238,8 +238,8 @@ export function HomeSectionsClient({
               </h2>
               <p className="font-bn text-sm sm:text-[15px] text-[#3D423A] leading-[1.7]">
                 {isEn
-                  ? 'Carefully selected mustard seeds are cold-pressed to preserve natural pungency, aroma, and nutrition. Our premium dates are packed with the exact same care.'
-                  : 'বাছাইকৃত সরিষার দানা থেকে ঠান্ডা চাপে তেল তৈরি করা হয় যাতে প্রাকৃতিক ঝাঁজ, ঘ্রাণ ও পুষ্টি অটুট থাকে। একই যত্নে প্যাক করা হয় আমাদের প্রিমিয়াম খেজুর।'}
+                  ? 'Carefully selected mustard seeds are cold-pressed in a traditional wooden ghani to preserve natural pungency, aroma, and nutrition.'
+                  : 'বাছাইকৃত দেশি সরিষার দানা থেকে ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে তেল তৈরি করা হয় যাতে প্রাকৃতিক ঝাঁজ, ঘ্রাণ ও পুষ্টি অটুট থাকে।'}
               </p>
               <Link
                 href="/about"

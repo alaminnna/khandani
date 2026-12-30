@@ -54,7 +54,7 @@ export function ProductsToolbar({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={isEn ? 'Search oil, dates...' : 'সরিষার তেল, খেজুর খুঁজুন...'}
+            placeholder={isEn ? 'Search mustard oil...' : 'সরিষার তেল খুঁজুন...'}
             aria-label={isEn ? 'Search products' : 'পণ্য খুঁজুন'}
             className="h-11 w-full rounded-full border border-[#E6DAC6] bg-[#FFFDFA] pl-10 pr-9 text-sm font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
           />

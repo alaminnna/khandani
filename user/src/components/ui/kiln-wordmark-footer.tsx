@@ -393,7 +393,6 @@ const DEFAULT_NAV: KilnLink[][] = [
   ],
   [
     { label: "Mustard Oil", href: "/category/mustard-oil" },
-    { label: "Dates", href: "/category/dates" },
   ],
   [
     { label: "About", href: "/about" },

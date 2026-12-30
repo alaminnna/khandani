@@ -143,7 +143,7 @@ const MarqueeChunk = () => (
   <div className="flex items-center space-x-10 px-5 font-bn">
     <span>খাঁটি সরিষার তেল</span>
     <span className="text-[#E3B341]">✦</span>
-    <span>প্রিমিয়াম খেজুর</span>
+    <span>ঘানি ভাঙা সরিষার তেল</span>
     <span className="text-[#E3B341]">✦</span>
     <span>সারা দেশে ক্যাশ অন ডেলিভারি</span>
     <span className="text-[#E3B341]">✦</span>
