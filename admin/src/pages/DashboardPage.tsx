@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Area,
   AreaChart,
@@ -32,18 +32,22 @@ export default function DashboardPage() {
   const isEn = useIsEn();
   const isDark = useThemeStore((s) => s.theme === 'dark');
   const isOwner = useAuthStore((s) => s.user?.role === 'owner');
+  const queryClient = useQueryClient();
   const [range, setRange] = useState<'7d' | '30d'>('7d');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['dashboard'],
     queryFn: adminApi.getDashboard,
+    staleTime: 60_000,
   });
 
-  const { data: coupons = [] } = useQuery({
-    queryKey: ['dash-coupons'],
-    queryFn: adminApi.getCoupons,
-    enabled: isOwner,
-  });
+  // Hydrate sidebar order-counts directly from the aggregate dashboard packet (0 extra request)
+  useEffect(() => {
+    const oc = (data as { order_counts?: Record<string, number> } | undefined)?.order_counts;
+    if (oc) {
+      queryClient.setQueryData(['order-counts'], oc);
+    }
+  }, [data, queryClient]);
 
   if (isLoading) {
     return (
@@ -78,8 +82,8 @@ export default function DashboardPage() {
   const series7 = Array.isArray(data.series_7d) ? data.series_7d : [];
   const series30 = Array.isArray(data.series_30d) ? data.series_30d : [];
   const series = range === '7d' ? series7 : series30;
-  const safeCoupons = Array.isArray(coupons) ? coupons : [];
-  const activeCouponsCount = safeCoupons.filter((c) => c.active).length;
+  const activeCouponsCount =
+    (data as { active_coupons_count?: number }).active_coupons_count ?? 0;
 
   const axisColor = isDark ? '#96A89E' : '#5B625A';
   const gridColor = isDark ? '#1B3A2C' : '#E3DAC8';

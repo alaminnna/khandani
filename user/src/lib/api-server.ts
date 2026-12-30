@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { SEED_CATEGORIES, SEED_HERO_SLIDES, SEED_PRODUCTS, SEED_SETTINGS } from './seed';
 import type { Category, HeroSlide, Product, PublicSettings } from './types';
 
@@ -5,6 +6,19 @@ const API_BASE = (
   process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
 ).replace(/\/+$/, '');
 const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'false') === 'true';
+
+export interface BootstrapPacket {
+  settings: PublicSettings;
+  categories: Category[];
+  hero_slides: HeroSlide[];
+  products: Product[];
+}
+
+export interface ProductPacket {
+  product: Product;
+  related: Product[];
+  reviews_summary?: { count: number; average: number };
+}
 
 async function serverFetch<T>(path: string, tags: string[], revalidate = 60): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -15,28 +29,63 @@ async function serverFetch<T>(path: string, tags: string[], revalidate = 60): Pr
   return res.json() as Promise<T>;
 }
 
+/**
+ * Single deduped bootstrap packet per SSR render (settings + categories + hero + products).
+ * Uses React cache() so layout.tsx, page.tsx, and generateMetadata share 1 fetch.
+ */
+export const getBootstrap = cache(async (): Promise<BootstrapPacket> => {
+  if (USE_MOCKS) {
+    return {
+      settings: SEED_SETTINGS,
+      categories: SEED_CATEGORIES,
+      hero_slides: SEED_HERO_SLIDES.filter((s) => s.active).sort((a, b) => a.order - b.order),
+      products: SEED_PRODUCTS.filter((p) => p.status === 'Active'),
+    };
+  }
+  try {
+    const packet = await serverFetch<BootstrapPacket>('/bootstrap', ['bootstrap', 'settings', 'categories', 'hero-slides', 'products'], 60);
+    return {
+      settings: packet.settings,
+      categories: Array.isArray(packet.categories) ? packet.categories : [],
+      hero_slides: Array.isArray(packet.hero_slides) ? packet.hero_slides : [],
+      products: Array.isArray(packet.products) ? packet.products : [],
+    };
+  } catch {
+    // Graceful fallback to individual endpoints if older backend instance is rolling out
+    const [settings, categories, hero_slides, productsWrap] = await Promise.all([
+      serverFetch<PublicSettings>('/settings/public', ['settings'], 60),
+      serverFetch<Category[]>('/categories', ['categories'], 60),
+      serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 60),
+      serverFetch<{ items: Product[] }>('/products?per_page=100', ['products'], 60),
+    ]);
+    return {
+      settings,
+      categories,
+      hero_slides,
+      products: productsWrap.items ?? [],
+    };
+  }
+});
+
 export async function getPublicSettings(): Promise<PublicSettings> {
-  if (USE_MOCKS) return SEED_SETTINGS;
-  return serverFetch<PublicSettings>('/settings/public', ['settings'], 120);
+  const { settings } = await getBootstrap();
+  return settings;
 }
 
 export async function getCategories(): Promise<Category[]> {
-  const prods = await getActiveProducts();
-  const base = USE_MOCKS
-    ? SEED_CATEGORIES
-    : await serverFetch<Category[]>('/categories', ['categories'], 120);
-  return base
+  const { categories, products } = await getBootstrap();
+  return categories
     .filter((c) => c.show_on_website)
     .sort((a, b) => a.sort - b.sort)
     .map((c) => ({
       ...c,
-      product_count: prods.filter((p) => p.category_slug === c.slug).length,
+      product_count: products.filter((p) => p.category_slug === c.slug).length,
     }));
 }
 
 export async function getHeroSlides(): Promise<HeroSlide[]> {
-  if (USE_MOCKS) return SEED_HERO_SLIDES.filter((s) => s.active).sort((a, b) => a.order - b.order);
-  return serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 60);
+  const { hero_slides } = await getBootstrap();
+  return hero_slides.filter((s) => s.active !== false).sort((a, b) => a.order - b.order);
 }
 
 export async function getActiveProducts(params?: {
@@ -44,13 +93,8 @@ export async function getActiveProducts(params?: {
   search?: string;
   sort?: string;
 }): Promise<Product[]> {
-  let list: Product[];
-  if (USE_MOCKS) {
-    list = SEED_PRODUCTS.filter((p) => p.status === 'Active');
-  } else {
-    const data = await serverFetch<{ items: Product[] }>('/products?per_page=100', ['products'], 60);
-    list = data.items;
-  }
+  const { products } = await getBootstrap();
+  let list = products;
 
   if (params?.category) {
     list = list.filter((p) => p.category_slug === params.category);
@@ -78,9 +122,20 @@ export async function getActiveProducts(params?: {
   return list;
 }
 
-export async function getProductBySlug(slug: string): Promise<{ product: Product; related: Product[] } | null> {
+export const getProductBySlug = cache(async (slug: string): Promise<ProductPacket | null> => {
+  if (!USE_MOCKS) {
+    try {
+      return await serverFetch<ProductPacket>(
+        `/products/${encodeURIComponent(slug)}/packet`,
+        ['products', `product-${slug}`],
+        60
+      );
+    } catch {
+      // Fallback to cached bootstrap snapshot
+    }
+  }
   const all = await getActiveProducts();
   const product = all.find((p) => p.slug === slug);
   if (!product) return null;
   return { product, related: all.filter((p) => p.id !== product.id).slice(0, 4) };
-}
+});

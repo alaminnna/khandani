@@ -525,6 +525,7 @@ pub async fn patch_product(
         saved_variants = sync_product_variants(pool, &id, &p_sku, variants).await?;
     }
 
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "variants": saved_variants.len(), "status": body.status })).await;
     Ok(Json(json!({ "updated": true, "id": id, "variants": saved_variants })))
 }
@@ -603,6 +604,7 @@ pub async fn create_product(
         Vec::new()
     };
 
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name, "variants": saved_variants.len() })).await;
     Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "base_price_bdt": base_price, "variants": saved_variants })))
 }
@@ -639,6 +641,7 @@ pub async fn delete_product(
 
     let _ = sqlx::query("DELETE FROM product_variants WHERE product_id = ?").bind(&id).execute(pool).await;
     sqlx::query("DELETE FROM products WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "delete", &format!("products/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true })))
 }
@@ -713,6 +716,7 @@ pub async fn create_category(
     .await
     .map_err(db_err)?;
 
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "create", &format!("categories/{id}"), json!({ "name": name })).await;
     Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show, "product_count": 0 })))
 }
@@ -744,6 +748,7 @@ pub async fn delete_category(
     }
 
     sqlx::query("DELETE FROM categories WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "delete", &format!("categories/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true })))
 }
@@ -768,6 +773,7 @@ pub async fn patch_category(
     if let Some(nb) = &body.name_bn { sqlx::query("UPDATE categories SET name_bn = ? WHERE id = ?").bind(nb).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(s) = body.sort { sqlx::query("UPDATE categories SET sort = ? WHERE id = ?").bind(s).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(sw) = body.show_on_website { sqlx::query("UPDATE categories SET show_on_website = ? WHERE id = ?").bind(sw).bind(&id).execute(pool).await.map_err(db_err)?; }
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", &format!("categories/{id}"), json!({})).await;
     Ok(Json(json!({ "updated": true, "id": id })))
 }
@@ -990,6 +996,7 @@ pub async fn patch_settings(
     .execute(pool)
     .await
     .map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", "settings/store", json!({})).await;
     Ok(Json(json!({ "saved": true })))
 }
@@ -1008,6 +1015,7 @@ pub async fn patch_delivery_settings(
     .execute(pool)
     .await
     .map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", "settings/delivery", json!({})).await;
     Ok(Json(json!({ "saved": true })))
 }
@@ -1051,6 +1059,7 @@ pub async fn patch_hero_slide(
     if let Some(te) = &body.title_en { sqlx::query("UPDATE hero_slides SET title_en = ? WHERE id = ?").bind(te).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(tb) = &body.title_bn { sqlx::query("UPDATE hero_slides SET title_bn = ? WHERE id = ?").bind(tb).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(act) = body.active { sqlx::query("UPDATE hero_slides SET active = ? WHERE id = ?").bind(act).bind(&id).execute(pool).await.map_err(db_err)?; }
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", &format!("hero_slides/{id}"), json!({})).await;
     Ok(Json(json!({ "updated": true, "id": id })))
 }
@@ -1390,11 +1399,33 @@ pub async fn get_dashboard(
         .collect();
     let series_7d: Vec<Value> = series_30d.iter().rev().take(7).rev().cloned().collect();
 
+    let (active_coupons_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM coupons WHERE active = TRUE")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+
+    let count_rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT status, COUNT(*) FROM orders GROUP BY status",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut order_counts_map = serde_json::Map::new();
+    let mut all_orders_count = 0i64;
+    for (status, count) in count_rows {
+        all_orders_count += count;
+        order_counts_map.insert(status, json!(count));
+    }
+    order_counts_map.insert("all".to_string(), json!(all_orders_count));
+
     Ok(Json(json!({
         "today_orders": today_orders,
         "today_sales": today_sales,
         "pending_count": pending_count,
         "delivered_count": delivered_count,
+        "active_coupons_count": active_coupons_count,
+        "order_counts": Value::Object(order_counts_map),
         "series_7d": series_7d,
         "series_30d": series_30d,
         "top_products": [],

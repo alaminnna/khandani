@@ -1,12 +1,165 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 use crate::services::delivery::{calculate_delivery_quote, DeliveryZoneId};
-use crate::state::AppState;
+use crate::state::{AppState, CachedPacket};
+
+const BOOTSTRAP_CACHE_TTL: Duration = Duration::from_secs(60);
+const PUBLIC_PACKET_CACHE_CONTROL: &str =
+    "public, max-age=15, s-maxage=60, stale-while-revalidate=300";
+
+fn compute_etag(body: &Value) -> String {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("W/\"{hash:016x}\"")
+}
+
+fn respond_with_etag(req_headers: &HeaderMap, etag: &str, body: Value) -> Response {
+    if let Some(inm) = req_headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if inm.trim() == etag || inm.split(',').any(|p| p.trim() == etag) {
+            let mut res = StatusCode::NOT_MODIFIED.into_response();
+            if let Ok(hv) = HeaderValue::from_str(etag) {
+                res.headers_mut().insert(header::ETAG, hv);
+            }
+            res.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(PUBLIC_PACKET_CACHE_CONTROL),
+            );
+            return res;
+        }
+    }
+    let mut res = (StatusCode::OK, Json(body)).into_response();
+    if let Ok(hv) = HeaderValue::from_str(etag) {
+        res.headers_mut().insert(header::ETAG, hv);
+    }
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(PUBLIC_PACKET_CACHE_CONTROL),
+    );
+    res
+}
+
+async fn load_or_build_bootstrap(state: &AppState) -> (String, Value) {
+    {
+        let guard = state.bootstrap_cache.read().await;
+        if let Some(cached) = guard.as_ref() {
+            if cached.built_at.elapsed() < BOOTSTRAP_CACHE_TTL {
+                return (cached.etag.clone(), cached.body.clone());
+            }
+        }
+    }
+
+    let (Json(settings), Json(categories), Json(products_wrap), Json(hero_slides)) = tokio::join!(
+        get_settings(State(state.clone())),
+        get_categories(State(state.clone())),
+        get_products(State(state.clone())),
+        get_hero_slides(State(state.clone())),
+    );
+
+    let products = products_wrap
+        .get("items")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+
+    let body = json!({
+        "settings": settings,
+        "categories": categories,
+        "hero_slides": hero_slides,
+        "products": products,
+    });
+    let etag = compute_etag(&body);
+
+    {
+        let mut guard = state.bootstrap_cache.write().await;
+        *guard = Some(CachedPacket {
+            built_at: Instant::now(),
+            etag: etag.clone(),
+            body: body.clone(),
+        });
+    }
+
+    (etag, body)
+}
+
+pub async fn get_bootstrap(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    let (etag, body) = load_or_build_bootstrap(&state).await;
+    respond_with_etag(&headers, &etag, body)
+}
+
+pub async fn get_product_packet(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Response {
+    let (_, bootstrap) = load_or_build_bootstrap(&state).await;
+    let products = bootstrap
+        .get("products")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let Some(product) = products
+        .iter()
+        .find(|p| p.get("slug").and_then(Value::as_str) == Some(slug.as_str()))
+        .cloned()
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "NOT_FOUND",
+                    message: "Product not found".to_string(),
+                },
+            }),
+        )
+            .into_response();
+    };
+
+    let pid = product.get("id").and_then(Value::as_str).unwrap_or("");
+    let related: Vec<Value> = products
+        .into_iter()
+        .filter(|p| p.get("id").and_then(Value::as_str) != Some(pid))
+        .take(4)
+        .collect();
+
+    let (review_count, avg_rating): (i64, Option<f64>) = if let Some(pool) = &state.pool {
+        sqlx::query_as(
+            "SELECT COUNT(*), AVG(CAST(rating AS DOUBLE)) FROM reviews WHERE product_id = ? AND status = 'approved'",
+        )
+        .bind(pid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((0, None))
+    } else {
+        (0, None)
+    };
+
+    let body = json!({
+        "product": product,
+        "related": related,
+        "reviews_summary": {
+            "count": review_count,
+            "average": avg_rating.unwrap_or(0.0),
+        }
+    });
+    let etag = compute_etag(&body);
+    respond_with_etag(&headers, &etag, body)
+}
 
 #[derive(Deserialize)]
 pub struct QuoteRequest {

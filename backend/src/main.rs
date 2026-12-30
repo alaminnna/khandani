@@ -32,7 +32,8 @@ async fn public_cache_headers(
     if is_get && res.status().is_success() {
         let is_public_read = matches!(
             path.as_str(),
-            "/api/v1/settings"
+            "/api/v1/bootstrap"
+                | "/api/v1/settings"
                 | "/api/v1/settings/public"
                 | "/api/v1/settings/delivery"
                 | "/api/v1/categories"
@@ -87,6 +88,7 @@ async fn main() {
         active_ws: Arc::new(AtomicUsize::new(0)),
         http_client: reqwest::Client::new(),
         b2_auth_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        bootstrap_cache: Arc::new(tokio::sync::RwLock::new(None)),
     };
 
     let origins: Vec<HeaderValue> = cfg
@@ -117,11 +119,13 @@ async fn main() {
     };
 
     let api = Router::new()
+        .route("/bootstrap", get(routes::public::get_bootstrap))
         .route("/settings", get(routes::public::get_settings))
         .route("/settings/public", get(routes::public::get_settings))
         .route("/settings/delivery", get(routes::public::get_delivery_settings))
         .route("/categories", get(routes::public::get_categories))
         .route("/products", get(routes::public::get_products))
+        .route("/products/{slug}/packet", get(routes::public::get_product_packet))
         .route("/products/{slug}", get(routes::public::get_product_by_slug))
         .route("/hero-slides", get(routes::public::get_hero_slides))
         .route("/media/{filename}", get(routes::public::get_media_proxy))
