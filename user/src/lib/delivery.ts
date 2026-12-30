@@ -147,6 +147,8 @@ export interface DeliveryQuote {
   zone: DeliveryZoneId;
   zone_label_bn: string;
   zone_label_en: string;
+  eta_bn: string;
+  eta_en: string;
   billable_weight_kg: number;
   slab_label: string;
   customer_charge: number;
@@ -213,6 +215,8 @@ export function calculateDeliveryQuote(
     zone: zoneId,
     zone_label_bn: zone.label_bn,
     zone_label_en: zone.label_en,
+    eta_bn: zone.eta_bn,
+    eta_en: zone.eta_en,
     billable_weight_kg: totalWeight,
     slab_label: slabLabel,
     customer_charge: finalCustomerCharge,
