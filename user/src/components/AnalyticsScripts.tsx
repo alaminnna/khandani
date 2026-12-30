@@ -4,6 +4,18 @@ import { useEffect, useState } from 'react';
 import Script from 'next/script';
 import type { PublicSettings } from '@/lib/types';
 
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+).replace(/\/+$/, '');
+
+declare global {
+  interface Window {
+    fbq?: (...args: unknown[]) => void;
+    _fbq?: unknown;
+    __kfPixelId?: string;
+  }
+}
+
 function hasAnalyticsConsent(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -13,15 +25,81 @@ function hasAnalyticsConsent(): boolean {
   }
 }
 
+function injectMetaPixel(pixelId: string) {
+  if (typeof window === 'undefined' || !pixelId) return;
+  if (window.__kfPixelId === pixelId) return;
+
+  if (!window.fbq) {
+    const n: ((...args: unknown[]) => void) & {
+      callMethod?: (...args: unknown[]) => void;
+      queue: unknown[][];
+      push: (...args: unknown[]) => void;
+      loaded: boolean;
+      version: string;
+    } = Object.assign(
+      function (...args: unknown[]) {
+        if (n.callMethod) n.callMethod(...args);
+        else n.queue.push(args);
+      },
+      {
+        queue: [] as unknown[][],
+        push: function (...args: unknown[]) {
+          n.queue.push(args);
+        },
+        loaded: true,
+        version: '2.0',
+      }
+    );
+    window.fbq = n;
+    window._fbq = n;
+
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://connect.facebook.net/en_US/fbevents.js';
+    s.id = 'kf-meta-pixel-lib';
+    document.head.appendChild(s);
+  }
+
+  window.__kfPixelId = pixelId;
+  window.fbq('init', pixelId);
+  window.fbq('track', 'PageView');
+}
+
 export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
   const [allowed, setAllowed] = useState(false);
 
   useEffect(() => {
-    setAllowed(hasAnalyticsConsent());
-    const onStorage = () => setAllowed(hasAnalyticsConsent());
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    const check = () => setAllowed(hasAnalyticsConsent());
+    check();
+    window.addEventListener('storage', check);
+    window.addEventListener('kf:consent-changed', check);
+    return () => {
+      window.removeEventListener('storage', check);
+      window.removeEventListener('kf:consent-changed', check);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!allowed) return;
+    if (settings.meta_pixel_enabled && settings.meta_pixel_id) {
+      injectMetaPixel(settings.meta_pixel_id);
+      return;
+    }
+    // Fallback: fetch live public settings once in case SSR HTML was ISR-cached before Pixel was enabled
+    let active = true;
+    fetch(`${API_BASE}/settings/public`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((live: Partial<PublicSettings> | null) => {
+        if (!active || !live) return;
+        if (live.meta_pixel_enabled && live.meta_pixel_id) {
+          injectMetaPixel(live.meta_pixel_id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [allowed, settings.meta_pixel_enabled, settings.meta_pixel_id]);
 
   if (!allowed) return null;
 
@@ -42,11 +120,6 @@ export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
             {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${settings.ga4_measurement_id}');`}
           </Script>
         </>
-      )}
-      {settings.meta_pixel_enabled && settings.meta_pixel_id && (
-        <Script id="meta-pixel" strategy="lazyOnload">
-          {`!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','${settings.meta_pixel_id}');fbq('track','PageView');`}
-        </Script>
       )}
     </>
   );

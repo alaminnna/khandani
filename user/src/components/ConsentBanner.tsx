@@ -23,6 +23,7 @@ export function ConsentBanner() {
   const choose = (val: 'accepted' | 'declined') => {
     try {
       localStorage.setItem(CONSENT_KEY, val);
+      window.dispatchEvent(new Event('kf:consent-changed'));
     } catch {
       // ignore
     }
