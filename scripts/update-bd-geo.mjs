@@ -48,6 +48,7 @@ function getUpazilaZone(dist) {
 for (const u of upazilas) {
   const dist = distById.get(u.district_id);
   if (!dist) throw new Error(`Orphan upazila: ${u.id} ${u.name} (district_id=${u.district_id})`);
+  if (u.name === 'Keraniganj') u.bn_name = 'কেরানীগঞ্জ';
   u.division_id = dist.division_id;
   u.zone = getUpazilaZone(dist);
 }

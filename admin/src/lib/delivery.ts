@@ -53,7 +53,7 @@ export const DEFAULT_DELIVERY_CONFIG: DeliveryEngineConfig = {
     dhaka_suburb: {
       id: 'dhaka_suburb',
       label_en: 'Dhaka Suburb',
-      label_bn: 'ঢাকা সাব-আর্ব',
+      label_bn: 'ঢাকার পাশের এলাকা',
       eta_bn: '২৪–৪৮ ঘণ্টা',
       eta_en: '24–48 hours',
       slabs: [
