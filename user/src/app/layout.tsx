@@ -87,6 +87,8 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     twitter: {
       card: 'summary_large_image',
+      site: '@khandanifood',
+      creator: '@khandanifood',
       title: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
       description:
         'Khandani Food BD (khandanifood.bd) — খাঁটি ঘানি ভাঙা সরিষার তেল (1L/2L/5L), সারা দেশে ক্যাশ অন ডেলিভারি।',
