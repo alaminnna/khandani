@@ -114,7 +114,7 @@ export function HeroMorph({
     <section className="kf-hero-section relative overflow-hidden border-b border-border transition-colors duration-200">
       <div className="mx-auto grid max-w-7xl items-center lg:grid-cols-12">
         {/* Copy Column (Left on PC, Bottom on Phone) */}
-        <div className="order-2 lg:order-1 lg:col-span-6 px-4 py-7 sm:px-8 sm:py-12 lg:py-16 lg:pr-10 space-y-4">
+        <div className="order-2 lg:order-1 lg:col-span-6 px-4 py-8 sm:px-8 sm:py-12 lg:py-16 lg:pr-10 space-y-5">
           <p
             key={`badge-${safeIndex}-${lang}`}
             className={

@@ -22,6 +22,7 @@ import {
 import { toast } from 'sonner';
 import type { Product, PublicSettings } from '@/lib/types';
 import { assetUrl, cn, formatBdt } from '@/lib/utils';
+import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
 import { useCartStore } from '@/stores/cartStore';
 import { useLangStore } from '@/stores/langStore';
 import { trackEvent } from '@/lib/tracking';
@@ -481,25 +482,44 @@ export function ProductDetailClient({
             </button>
           </div>
 
-          {/* Compact Delivery / COD Line */}
-          <div className="rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-4 space-y-2 text-xs sm:text-sm font-bn">
-            <div className="flex items-center gap-2.5">
-              <Truck className="h-4 w-4 text-[#A36F0D] shrink-0" />
-              <p className="font-semibold text-[#0B2E1F]">
-                {isEn
-                  ? `Inside Dhaka 24h (${formatBdt(settings.delivery_charge_inside_dhaka_bdt)}) · Outside Dhaka 48–72h (${formatBdt(settings.delivery_charge_outside_dhaka_bdt)})`
-                  : `ঢাকার ভিতরে ২৪ ঘণ্টা (${formatBdt(settings.delivery_charge_inside_dhaka_bdt)}) · ঢাকার বাইরে ৪৮–৭২ ঘণ্টা (${formatBdt(settings.delivery_charge_outside_dhaka_bdt)})`}
-              </p>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
-              <span className="text-[#5B6056]">
-                {isEn
-                  ? 'Cash on Delivery — pay when you receive'
-                  : 'ক্যাশ অন ডেলিভারি — পণ্য হাতে পেয়ে টাকা দিন'}
-              </span>
-            </div>
-          </div>
+          {/* Weight-Aware 3-Zone Delivery & COD Line (exact checkout parity) */}
+          {(() => {
+            const w = estimateVariantWeightKg(variant?.size || '1L') * qty;
+            const sub = (variant?.price_bdt || product.base_price_bdt) * qty;
+            const qIn = calculateDeliveryQuote('inside_dhaka', w, sub);
+            const qSub = calculateDeliveryQuote('dhaka_suburb', w, sub);
+            const qOut = calculateDeliveryQuote('outside_dhaka', w, sub);
+            const toBn = (s: string | number) =>
+              String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+            const fp = (n: number) => (isEn ? formatBdt(n) : toBn(formatBdt(n)));
+            return (
+              <div className="rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-4 space-y-2 text-xs sm:text-sm font-bn">
+                <div className="flex items-start gap-2.5">
+                  <Truck className="h-4 w-4 text-[#A36F0D] shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#0B2E1F]">
+                      {isEn
+                        ? `Inside Dhaka (${qIn.eta_en}): ${fp(qIn.customer_charge)} · Suburb (${qSub.eta_en}): ${fp(qSub.customer_charge)} · Outside (${qOut.eta_en}): ${fp(qOut.customer_charge)}`
+                        : `ঢাকার ভিতরে: ${fp(qIn.customer_charge)} · ঢাকার পাশের এলাকা: ${fp(qSub.customer_charge)} · ঢাকার বাইরে: ${fp(qOut.customer_charge)}`}
+                    </p>
+                    <p className="text-[11px] text-[#5B6056]">
+                      {isEn
+                        ? `Calculated for ${qIn.billable_weight_kg} kg (incl. packaging). Free delivery on ৳3,000+ up to 5 kg.`
+                        : `${toBn(qIn.billable_weight_kg)} কেজি (প্যাকিংসহ) ওজন অনুযায়ী হিসাব। ৳৩,০০০+ অর্ডারে ফ্রি ডেলিভারি (৫ কেজি পর্যন্ত)।`}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span className="text-[#5B6056]">
+                    {isEn
+                      ? 'Cash on Delivery — pay when you receive'
+                      : 'ক্যাশ অন ডেলিভারি — পণ্য হাতে পেয়ে টাকা দিন'}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

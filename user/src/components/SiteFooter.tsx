@@ -54,6 +54,7 @@ export function SiteFooter({
 
   const legal: KilnLink[] = [
     { label: isEn ? 'Privacy' : 'প্রাইভেসি', href: '/privacy' },
+    { label: isEn ? 'Terms' : 'শর্তাবলী', href: '/terms' },
     { label: isEn ? 'Delivery' : 'ডেলিভারি নীতি', href: '/delivery-return' },
   ];
 

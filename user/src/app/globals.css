@@ -506,6 +506,31 @@
   border-radius: 999px;
 }
 
+/* Dark Sonner Toasts & High-Contrast Dark Footer Links */
+.dark [data-sonner-toast] {
+  background-color: #0d2218 !important;
+  color: #f4f0e6 !important;
+  border-color: rgba(227, 179, 65, 0.35) !important;
+}
+.dark [data-sonner-toast] [data-description] {
+  color: #c8d6ce !important;
+}
+.dark footer a {
+  color: #e6dfd0 !important;
+}
+.dark footer a:hover {
+  color: #e3b341 !important;
+}
+.dark .text-\[\#3D423A\] {
+  color: #c8d6ce !important;
+}
+.dark .text-gold-600 {
+  color: #e3b341 !important;
+}
+.kf-hero-eyebrow {
+  margin-bottom: 0.35rem;
+}
+
 /* Clean receipt printing via window.print() — hides everything except receipt invoice */
 @media print {
   html,
