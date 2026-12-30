@@ -122,12 +122,15 @@ export function MorphSlider({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [useFallback, setUseFallback] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
 
   const indexRef = useRef(0);
   const transitioningRef = useRef(false);
   const visibleRef = useRef(true);
   const reducedMotionRef = useRef(false);
   const dragStartX = useRef<number | null>(null);
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
   const texturesRef = useRef<Array<{ tex: Texture; w: number; h: number }>>([]);
   const programRef = useRef<Program | null>(null);
 
@@ -154,6 +157,8 @@ export function MorphSlider({
       }
 
       transitioningRef.current = true;
+      setActiveIndex(next);
+      onIndexChange?.(next);
       prog.uniforms.uTexA.value = fromEntry.tex;
       prog.uniforms.uTexASize.value = [fromEntry.w, fromEntry.h];
       prog.uniforms.uTexB.value = toEntry.tex;
@@ -170,8 +175,6 @@ export function MorphSlider({
           prog.uniforms.uTexASize.value = [toEntry.w, toEntry.h];
           prog.uniforms.uProgress.value = 0;
           transitioningRef.current = false;
-          setActiveIndex(next);
-          onIndexChange?.(next);
         },
       });
     },
@@ -259,11 +262,15 @@ export function MorphSlider({
           if (idx === 0) {
             program.uniforms.uTexA.value = tex;
             program.uniforms.uTexASize.value = [entry.w, entry.h];
+            setCanvasReady(true);
           }
           if (idx === 1) {
             program.uniforms.uTexB.value = tex;
             program.uniforms.uTexBSize.value = [entry.w, entry.h];
           }
+        };
+        img.onerror = () => {
+          if (!disposed && idx === 0) setUseFallback(true);
         };
         return entry;
       });
@@ -316,18 +323,44 @@ export function MorphSlider({
     return () => clearInterval(id);
   }, [autoplay, autoplayDelay, items.length, goTo]);
 
-  // Pointer swipe handlers
+  // Pointer swipe handlers (PC mouse drag)
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') return;
     if ((e.target as HTMLElement).closest('a,button')) return;
     dragStartX.current = e.clientX;
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') return;
     if (dragStartX.current === null) return;
     const delta = e.clientX - dragStartX.current;
     dragStartX.current = null;
-    if (Math.abs(delta) > 48) {
+    if (Math.abs(delta) > 40) {
       goTo(delta < 0 ? indexRef.current + 1 : indexRef.current - 1);
+    }
+  };
+
+  // Dedicated mobile touch swipe handlers (Android Chrome + iOS Safari)
+  const onTouchStart = (e: React.TouchEvent) => {
+    if ((e.target as HTMLElement).closest('a,button')) return;
+    const t = e.touches[0];
+    if (!t) return;
+    touchStartX.current = t.clientX;
+    touchStartY.current = t.clientY;
+  };
+
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const t = e.changedTouches[0];
+    const startX = touchStartX.current;
+    const startY = touchStartY.current;
+    touchStartX.current = null;
+    touchStartY.current = null;
+    if (!t) return;
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+      goTo(dx < 0 ? indexRef.current + 1 : indexRef.current - 1);
     }
   };
 
@@ -338,6 +371,8 @@ export function MorphSlider({
       style={{ borderRadius: radius ? `${radius}px` : undefined }}
       onPointerDown={onPointerDown}
       onPointerUp={onPointerUp}
+      onTouchStart={onTouchStart}
+      onTouchEnd={onTouchEnd}
     >
       {useFallback ? (
         <div className="morph-slider-fallback">
@@ -352,7 +387,15 @@ export function MorphSlider({
           ))}
         </div>
       ) : (
-        <canvas ref={canvasRef} className="morph-slider-canvas" aria-hidden="true" />
+        <canvas
+          ref={canvasRef}
+          className="morph-slider-canvas"
+          aria-hidden="true"
+          style={{
+            opacity: canvasReady ? 1 : 0,
+            transition: 'opacity 320ms ease-out',
+          }}
+        />
       )}
 
       {showControls && items.length > 1 && (

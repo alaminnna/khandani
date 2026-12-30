@@ -5,7 +5,7 @@
   overflow: hidden;
   touch-action: pan-y;
   user-select: none;
-  background-color: #101812;
+  background-color: transparent;
 }
 
 .morph-slider-canvas {
