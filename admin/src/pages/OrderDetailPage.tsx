@@ -1,0 +1,444 @@
+import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Ban,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  Package,
+  Phone,
+  Printer,
+  RotateCcw,
+  Truck,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { adminApi, ApiError } from '@/lib/api';
+import { formatBdt, formatDateTime, formatRelativeTime } from '@/lib/utils';
+import type { OrderStatus } from '@/types/api';
+import { useIsEn } from '@/stores/langStore';
+import { Button } from '@/components/ui/button';
+import { Badge, Card, Skeleton, StatusBadge } from '@/components/ui/primitives';
+
+function areaLabel(area: string | undefined, isEn: boolean): string {
+  if (area === 'inside_dhaka') return isEn ? 'Inside Dhaka' : 'ঢাকার ভিতরে';
+  if (area === 'dhaka_suburb') return isEn ? 'Dhaka Suburb' : 'ঢাকার পাশের এলাকা';
+  if (area === 'outside_dhaka') return isEn ? 'Outside Dhaka' : 'ঢাকার বাইরে';
+  return area || '—';
+}
+
+export default function OrderDetailPage() {
+  const { id = '' } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const isEn = useIsEn();
+
+  const {
+    data: order,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['order-detail', id],
+    queryFn: () => adminApi.getOrder(id),
+    enabled: Boolean(id),
+    retry: 1,
+  });
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['order-detail', id] });
+    qc.invalidateQueries({ queryKey: ['orders'] });
+    qc.invalidateQueries({ queryKey: ['order-counts'] });
+    qc.invalidateQueries({ queryKey: ['dashboard'] });
+  };
+
+  const statusMut = useMutation({
+    mutationFn: async (nextStatus: OrderStatus): Promise<void> => {
+      if (nextStatus === 'confirmed') {
+        await adminApi.confirmOrder(id, 'steadfast');
+      } else if (nextStatus === 'cancelled') {
+        await adminApi.cancelOrder(id);
+      } else {
+        await adminApi.setOrderStatus(id, nextStatus);
+      }
+    },
+    onSuccess: (_res, nextStatus) => {
+      toast.success(
+        isEn
+          ? `Order updated to ${nextStatus}`
+          : `অর্ডার স্ট্যাটাস আপডেট হয়েছে (${nextStatus})`
+      );
+      invalidate();
+    },
+  });
+
+  const copyText = (val: string, label: string) => {
+    navigator.clipboard
+      ?.writeText(val)
+      .then(() => toast.success(`${label} copied`))
+      .catch(() => {});
+  };
+
+  const goBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/orders');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-5 max-w-5xl">
+        <Skeleton className="h-9 w-48" />
+        <div className="grid gap-5 lg:grid-cols-3">
+          <Skeleton className="h-72 lg:col-span-2 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+      </div>
+    );
+  }
+
+  const isNotFound = error instanceof ApiError && error.status === 404;
+
+  if (isError || !order) {
+    return (
+      <Card className="mx-auto max-w-md p-10 text-center space-y-4">
+        <Package className="mx-auto h-10 w-10 text-muted-foreground" />
+        <h1 className="text-xl font-bold">
+          {isNotFound
+            ? isEn
+              ? 'Order Not Found'
+              : 'অর্ডার পাওয়া যায়নি'
+            : isEn
+            ? 'Could not load order'
+            : 'অর্ডার লোড করা যায়নি'}
+        </h1>
+        <p className="text-sm text-muted-foreground font-mono">{id}</p>
+        <div className="flex justify-center gap-2">
+          <Button variant="outline" onClick={goBack}>
+            <ArrowLeft className="h-4 w-4" />
+            {isEn ? 'Back to Orders' : 'অর্ডারে ফিরুন'}
+          </Button>
+          {!isNotFound && (
+            <Button onClick={() => refetch()}>
+              {isEn ? 'Retry' : 'আবার চেষ্টা করুন'}
+            </Button>
+          )}
+        </div>
+      </Card>
+    );
+  }
+
+  const cleanPhone = (order.phone || '').replace(/[^\d+]/g, '');
+  const waPhone = cleanPhone.replace(/^\+/, '').startsWith('88')
+    ? cleanPhone.replace(/^\+/, '')
+    : `88${cleanPhone.replace(/^0/, '0')}`;
+  const items = Array.isArray(order.items) ? order.items : [];
+  const discount = Number((order as { discount?: number }).discount ?? 0);
+
+  return (
+    <div className="space-y-5 max-w-5xl print:max-w-none print:space-y-3">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div className="flex items-center gap-3 min-w-0">
+          <Button variant="outline" size="sm" onClick={goBack}>
+            <ArrowLeft className="h-4 w-4" />
+            {isEn ? 'Back' : 'পেছনে'}
+          </Button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-mono text-xl sm:text-2xl font-bold tracking-tight">
+                {order.order_number}
+              </h1>
+              <button
+                type="button"
+                aria-label="Copy order number"
+                onClick={() => copyText(order.order_number, 'Order number')}
+                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <StatusBadge status={order.status} />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {formatDateTime(order.created_at)} · {formatRelativeTime(order.created_at)}
+            </p>
+          </div>
+        </div>
+
+        <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Printer className="h-4 w-4" />
+          {isEn ? 'Print Invoice' : 'ইনভয়েস প্রিন্ট'}
+        </Button>
+      </div>
+
+      {/* Print-only Header */}
+      <div className="hidden print:flex justify-between border-b pb-3 mb-4 text-black">
+        <div>
+          <h2 className="text-xl font-bold">Khandani Food</h2>
+          <p className="text-xs">Dhaka, Bangladesh · +880 18 9631 5082 · info@khandanifood.bd</p>
+        </div>
+        <div className="text-right">
+          <p className="font-mono font-bold">{order.order_number}</p>
+          <p className="text-xs">{formatDateTime(order.created_at)}</p>
+        </div>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        {/* Left Main Column */}
+        <div className="space-y-5 lg:col-span-2">
+          {/* Order Items Card */}
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <h2 className="text-sm font-bold flex items-center gap-2">
+                <Package className="h-4 w-4 text-muted-foreground" />
+                {isEn ? `Items (${items.length})` : `পণ্যসমূহ (${items.length})`}
+              </h2>
+              <Badge variant="muted" className="uppercase text-[10px]">
+                {order.payment_method || 'COD'}
+              </Badge>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-5 py-2.5 font-semibold">{isEn ? 'Product' : 'পণ্য'}</th>
+                    <th className="px-3 py-2.5 font-semibold">{isEn ? 'Variant' : 'সাইজ'}</th>
+                    <th className="px-3 py-2.5 font-semibold text-center">{isEn ? 'Qty' : 'সংখ্যা'}</th>
+                    <th className="px-3 py-2.5 font-semibold text-right">{isEn ? 'Unit' : 'দর'}</th>
+                    <th className="px-5 py-2.5 font-semibold text-right">{isEn ? 'Total' : 'মোট'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {items.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-5 py-6 text-center text-muted-foreground text-xs">
+                        {isEn ? 'No item rows recorded for this order.' : 'এই অর্ডারের পণ্যের বিবরণ পাওয়া যায়নি।'}
+                      </td>
+                    </tr>
+                  ) : (
+                    items.map((item, i) => (
+                      <tr key={item.id || `${item.sku}-${i}`}>
+                        <td className="px-5 py-3">
+                          <p className="font-medium">{item.product_name}</p>
+                          {item.sku && (
+                            <p className="font-mono text-[11px] text-muted-foreground">{item.sku}</p>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-xs whitespace-nowrap">{item.size}</td>
+                        <td className="px-3 py-3 text-center tabular-nums">{item.qty}</td>
+                        <td className="px-3 py-3 text-right tabular-nums text-muted-foreground">
+                          {formatBdt(item.unit_price_bdt)}
+                        </td>
+                        <td className="px-5 py-3 text-right font-semibold tabular-nums">
+                          {formatBdt(item.line_total_bdt)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="border-t border-border bg-muted/20 px-5 py-4 space-y-1.5 text-sm">
+              <div className="flex justify-between text-muted-foreground">
+                <span>{isEn ? 'Subtotal' : 'সাবটোটাল'}</span>
+                <span className="tabular-nums">{formatBdt(order.subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>{isEn ? 'Delivery Charge' : 'ডেলিভারি চার্জ'}</span>
+                <span className="tabular-nums">{formatBdt(order.delivery_charge)}</span>
+              </div>
+              {discount > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>{isEn ? 'Discount' : 'ডিসকাউন্ট'}</span>
+                  <span className="tabular-nums">-{formatBdt(discount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-border pt-2 text-base font-bold">
+                <span>{isEn ? 'Total (COD)' : 'সর্বমোট (COD)'}</span>
+                <span className="tabular-nums">{formatBdt(order.total)}</span>
+              </div>
+            </div>
+          </Card>
+
+          {/* Status Actions Card */}
+          <Card className="p-5 space-y-3 print:hidden">
+            <h2 className="text-sm font-bold">
+              {isEn ? 'Update Order Status' : 'অর্ডার স্ট্যাটাস পরিবর্তন'}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {order.status === 'pending' && (
+                <Button
+                  size="sm"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('confirmed')}
+                >
+                  {statusMut.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  {isEn ? 'Confirm Order' : 'অর্ডার কনফার্ম'}
+                </Button>
+              )}
+              {(order.status === 'confirmed' || order.status === 'pending') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('shipped')}
+                >
+                  <Truck className="h-3.5 w-3.5" />
+                  {isEn ? 'Mark Shipped' : 'শিপড'}
+                </Button>
+              )}
+              {order.status !== 'delivered' && order.status !== 'cancelled' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('delivered')}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {isEn ? 'Mark Delivered' : 'ডেলিভার্ড'}
+                </Button>
+              )}
+              {order.status === 'shipped' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('returned')}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {isEn ? 'Mark Returned' : 'রিটার্নড'}
+                </Button>
+              )}
+              {order.status !== 'cancelled' && order.status !== 'delivered' && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('cancelled')}
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  {isEn ? 'Cancel Order' : 'বাতিল করুন'}
+                </Button>
+              )}
+            </div>
+          </Card>
+
+          {/* Status Timeline */}
+          <Card className="p-5 space-y-3 print:hidden">
+            <h2 className="text-sm font-bold">
+              {isEn ? 'Timeline' : 'অর্ডার টাইমলাইন'}
+            </h2>
+            <ol className="space-y-3 border-l border-border pl-4 text-sm">
+              <li className="relative">
+                <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary" />
+                <p className="font-medium">
+                  {isEn ? 'Order received' : 'অর্ডার গ্রহণ করা হয়েছে'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDateTime(order.created_at)}
+                </p>
+              </li>
+              {order.status !== 'pending' && (
+                <li className="relative">
+                  <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-[#D9A441]" />
+                  <p className="font-medium capitalize">
+                    {isEn ? `Current status: ${order.status}` : `বর্তমান অবস্থা: ${order.status}`}
+                  </p>
+                </li>
+              )}
+            </ol>
+          </Card>
+        </div>
+
+        {/* Right Sidebar Column */}
+        <div className="space-y-5">
+          {/* Customer Card */}
+          <Card className="p-5 space-y-4">
+            <h2 className="text-sm font-bold">
+              {isEn ? 'Customer Details' : 'গ্রাহকের তথ্য'}
+            </h2>
+            <div className="space-y-1.5">
+              <p className="text-base font-bold">{order.customer_name}</p>
+              <p className="font-mono text-sm text-muted-foreground">{order.phone}</p>
+            </div>
+            <div className="flex items-start gap-2 text-sm text-muted-foreground">
+              <MapPin className="h-4 w-4 shrink-0 mt-0.5 text-foreground/70" />
+              <div className="space-y-1">
+                <p className="text-foreground leading-relaxed">{order.address}</p>
+                <Badge variant="muted" className="text-[11px]">
+                  {areaLabel(order.area, isEn)}
+                </Badge>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1 print:hidden">
+              <a
+                href={`tel:${cleanPhone}`}
+                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90"
+              >
+                <Phone className="h-3.5 w-3.5" />
+                {isEn ? 'Call' : 'কল করুন'}
+              </a>
+              <a
+                href={`https://wa.me/${waPhone}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-muted"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp
+              </a>
+            </div>
+          </Card>
+
+          {/* Courier Card */}
+          <Card className="p-5 space-y-2.5">
+            <h2 className="text-sm font-bold flex items-center gap-2">
+              <Truck className="h-4 w-4 text-muted-foreground" />
+              {isEn ? 'Courier & Tracking' : 'কুরিয়ার ও ট্র্যাকিং'}
+            </h2>
+            {order.courier ? (
+              <div className="space-y-1 text-sm">
+                <p className="font-semibold capitalize">{order.courier}</p>
+                {order.tracking_code && (
+                  <p className="font-mono text-xs text-muted-foreground flex items-center gap-1.5">
+                    {order.tracking_code}
+                    <button
+                      type="button"
+                      onClick={() => copyText(order.tracking_code || '', 'Tracking code')}
+                      className="hover:text-foreground"
+                      aria-label="Copy tracking code"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {isEn
+                  ? 'Not booked with a courier yet.'
+                  : 'এখনো কোনো কুরিয়ারে বুক করা হয়নি।'}
+              </p>
+            )}
+            <Link
+              to="/courier"
+              className="inline-block text-xs font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline print:hidden"
+            >
+              {isEn ? 'Manage Couriers →' : 'কুরিয়ার ম্যানেজ করুন →'}
+            </Link>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -142,6 +142,7 @@ async fn main() {
         .route("/admin/dashboard", get(routes::admin::get_dashboard))
         .route("/admin/orders/counts", get(routes::admin::get_order_counts))
         .route("/admin/orders", get(routes::admin::get_orders))
+        .route("/admin/orders/{id}", get(routes::admin::get_order_by_id))
         .route("/admin/orders/{id}/confirm", post(routes::admin::confirm_order))
         .route("/admin/orders/{id}/cancel", post(routes::admin::cancel_order))
         .route("/admin/orders/{id}/status", post(routes::admin::set_order_status))

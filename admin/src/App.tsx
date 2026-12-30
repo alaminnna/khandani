@@ -11,6 +11,7 @@ import { Card, Skeleton } from '@/components/ui/primitives';
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const OrdersPage = lazy(() => import('@/pages/OrdersPage'));
+const OrderDetailPage = lazy(() => import('@/pages/OrderDetailPage'));
 const ProductsPage = lazy(() => import('@/pages/ProductsPage'));
 const ProductEditPage = lazy(() => import('@/pages/ProductEditPage'));
 const CategoriesPage = lazy(() => import('@/pages/CategoriesPage'));
@@ -77,6 +78,7 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
+            <Route path="/orders/:id" element={<ProtectedRoute><OrderDetailPage /></ProtectedRoute>} />
             <Route path="/reviews" element={<ProtectedRoute><ReviewsPage /></ProtectedRoute>} />
             <Route path="/products" element={<ProtectedRoute><ProductsPage /></ProtectedRoute>} />
             <Route path="/products/new" element={<ProtectedRoute><ProductEditPage /></ProtectedRoute>} />

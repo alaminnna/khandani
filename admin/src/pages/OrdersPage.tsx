@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban,
@@ -48,9 +48,17 @@ const TABS: Array<{ key: string; label: string }> = [
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
+function areaLabel(area: string | undefined): string {
+  if (area === 'inside_dhaka') return 'Inside Dhaka';
+  if (area === 'dhaka_suburb') return 'Dhaka Suburb';
+  if (area === 'outside_dhaka') return 'Outside Dhaka';
+  return area || '—';
+}
+
 export default function OrdersPage() {
   const qc = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [status, setStatus] = useState(searchParams.get('status') || 'all');
   const [search, setSearch] = useState(searchParams.get('search') || '');
   const [debouncedSearch, setDebouncedSearch] = useState(search);
@@ -187,6 +195,10 @@ export default function OrdersPage() {
               onClick={() => {
                 setStatus(t.key);
                 setSelectedIds([]);
+                const next = new URLSearchParams(searchParams);
+                if (t.key === 'all') next.delete('status');
+                else next.set('status', t.key);
+                setSearchParams(next, { replace: true });
               }}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
@@ -233,8 +245,70 @@ export default function OrdersPage() {
         </select>
       </div>
 
-      {/* Table */}
-      <Card className="overflow-hidden">
+      {/* Phone Card View (zero horizontal table overflow on mobile) */}
+      <div className="space-y-3 md:hidden">
+        {isLoading ? (
+          <Card className="p-8 text-center text-sm text-muted-foreground">
+            Loading orders...
+          </Card>
+        ) : orders.length === 0 ? (
+          <Card className="p-8 text-center text-sm text-muted-foreground">
+            No matching orders found.
+          </Card>
+        ) : (
+          orders.map((o) => (
+            <div
+              key={`mob-${o.id}`}
+              role="link"
+              tabIndex={0}
+              onClick={() => navigate(`/orders/${o.id}`)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  navigate(`/orders/${o.id}`);
+                }
+              }}
+              className="cursor-pointer rounded-2xl border border-border bg-card p-4 space-y-2.5 active:scale-[0.99] transition-all hover:border-[#D9A441]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="checkbox"
+                    disabled={o.status !== 'pending'}
+                    checked={selectedIds.includes(o.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleSelectOne(o.id)}
+                    aria-label={`Select order ${o.order_number}`}
+                  />
+                  <Link
+                    to={`/orders/${o.id}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="font-mono text-xs font-bold hover:underline truncate"
+                  >
+                    {o.order_number}
+                  </Link>
+                </div>
+                <StatusBadge status={o.status} />
+              </div>
+              <div className="flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">{o.customer_name}</p>
+                  <p className="font-mono text-xs text-muted-foreground">{o.phone}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {areaLabel(o.area)} · {formatRelativeTime(o.created_at)}
+                  </p>
+                </div>
+                <p className="text-base font-bold tabular-nums shrink-0">
+                  {formatBdt(o.total)}
+                </p>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <Card className="hidden md:block overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
@@ -277,8 +351,16 @@ export default function OrdersPage() {
                 orders.map((o) => (
                   <tr
                     key={o.id}
-                    onClick={() => setActiveOrderId(o.id)}
-                    className="cursor-pointer hover:bg-muted/40 transition-colors"
+                    role="link"
+                    tabIndex={0}
+                    onClick={() => navigate(`/orders/${o.id}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/orders/${o.id}`);
+                      }
+                    }}
+                    className="cursor-pointer hover:bg-muted/40 focus-visible:bg-muted/50 focus-visible:outline-none transition-colors"
                   >
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <input
@@ -290,9 +372,15 @@ export default function OrdersPage() {
                       />
                     </td>
                     <td className="px-4 py-3">
-                      <p className="font-mono text-xs font-bold">{o.order_number}</p>
+                      <Link
+                        to={`/orders/${o.id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-mono text-xs font-bold hover:underline"
+                      >
+                        {o.order_number}
+                      </Link>
                       {o.is_mock && (
-                        <span className="text-[10px] text-muted-foreground">Mock</span>
+                        <span className="block text-[10px] text-muted-foreground">Mock</span>
                       )}
                     </td>
                     <td className="px-4 py-3">
@@ -304,8 +392,8 @@ export default function OrdersPage() {
                       </p>
                       <p className="text-xs text-muted-foreground font-mono">{o.phone}</p>
                     </td>
-                    <td className="px-4 py-3 text-xs">
-                      {o.area === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka'}
+                    <td className="px-4 py-3 text-xs whitespace-nowrap">
+                      {areaLabel(o.area)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1">
@@ -369,8 +457,8 @@ export default function OrdersPage() {
                 <div className="space-y-4 text-sm">
                   <div className="flex justify-between border-b pb-3">
                     <div>
-                      <h3 className="text-xl font-bold">Khandani Foods</h3>
-                      <p className="text-xs text-gray-600">Dhaka, Bangladesh · +880 18 9631 5082</p>
+                      <h3 className="text-xl font-bold">Khandani Food</h3>
+                      <p className="text-xs text-gray-600">Dhaka, Bangladesh · +880 18 9631 5082 · info@khandanifood.bd</p>
                     </div>
                     <div className="text-right">
                       <p className="font-mono font-bold">{activeOrder.order_number}</p>

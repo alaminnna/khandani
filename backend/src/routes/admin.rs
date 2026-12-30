@@ -1234,6 +1234,91 @@ pub async fn get_orders(
     Ok(Json(json!({ "items": items, "total": items.len() })))
 }
 
+pub async fn get_order_by_id(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let row = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String)>(
+        "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR) \
+         FROM orders WHERE id = ? OR order_number = ? LIMIT 1",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((oid, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Order not found" } })),
+        ));
+    };
+
+    let item_rows = sqlx::query_as::<_, (String, String, String, i32, i32, i32)>(
+        "SELECT product_name, size, sku, qty, unit_price_bdt, line_total_bdt FROM order_items WHERE order_id = ?",
+    )
+    .bind(&oid)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let order_items: Vec<Value> = item_rows
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (product_name, size, sku, qty, unit_price_bdt, line_total_bdt))| {
+            json!({
+                "id": format!("{oid}-item-{idx}"),
+                "product_name": product_name,
+                "size": size,
+                "sku": sku,
+                "qty": qty,
+                "unit_price_bdt": unit_price_bdt,
+                "line_total_bdt": line_total_bdt,
+            })
+        })
+        .collect();
+
+    let iso_created = created_at.replace(' ', "T") + "Z";
+
+    Ok(Json(json!({
+        "id": oid,
+        "order_number": order_number,
+        "customer_id": phone,
+        "customer_name": customer_name,
+        "phone": phone,
+        "address": address,
+        "area": area,
+        "zone_id": area,
+        "status": status,
+        "payment_status": if status == "delivered" { "paid" } else { "unpaid" },
+        "payment_method": "cod",
+        "subtotal": subtotal,
+        "delivery_charge": delivery_charge,
+        "discount": 0,
+        "total": total,
+        "note": "",
+        "courier": null,
+        "consignment_id": null,
+        "tracking_code": null,
+        "items": order_items,
+        "timeline": [
+            {
+                "status": "pending",
+                "label": "Order placed",
+                "timestamp": iso_created,
+            },
+        ],
+        "notes": [],
+        "created_at": iso_created,
+        "updated_at": iso_created,
+    })))
+}
+
 #[derive(serde::Deserialize)]
 pub struct OrderStatusBody {
     pub status: String,
