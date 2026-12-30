@@ -451,7 +451,7 @@ const CSS =
   ".kwf-reg{flex:1;min-width:0;opacity:.85}" +
   ".kwf-legal{display:flex;gap:.5em;white-space:nowrap}" +
   "@container (max-width: 720px){" +
-  ".kwf-in-wrap{padding:18px 16px calc(84px + env(safe-area-inset-bottom, 0px))}" +
+  ".kwf-in-wrap{padding:16px 14px 12px}" +
   ".kwf-top{min-height:0;margin-bottom:14px}" +
   ".kwf-motto{font-size:clamp(22px,6cqw,28px)}" +
   ".kwf-row{grid-template-columns:1fr 1fr;gap:14px 12px;font-size:11.5px;margin-top:4px}" +

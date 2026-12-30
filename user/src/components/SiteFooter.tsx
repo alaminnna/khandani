@@ -27,14 +27,18 @@ export function SiteFooter({
     [
       { label: isEn ? 'Home' : 'হোম', href: '/' },
       { label: isEn ? 'Products' : 'সব পণ্য', href: '/products' },
+      ...categories.slice(0, 1).map((c) => ({
+        label: isEn ? c.name : c.name_bn,
+        href: `/category/${c.slug}`,
+      })),
       { label: isEn ? 'Track Order' : 'অর্ডার ট্র্যাক', href: '/track' },
     ],
-    categories.slice(0, 4).map((c) => ({
-      label: isEn ? c.name : c.name_bn,
-      href: `/category/${c.slug}`,
-    })),
     [
       { label: isEn ? 'About' : 'আমাদের সম্পর্কে', href: '/about' },
+      {
+        label: isEn ? 'Purity Guide' : 'খাঁটি তেল চেনার উপায়',
+        href: '/guides/khati-sorisar-tel-chenar-upay',
+      },
       { label: isEn ? 'Delivery' : 'ডেলিভারি ও রিটার্ন', href: '/delivery-return' },
       { label: isEn ? 'Contact' : 'যোগাযোগ', href: '/contact' },
     ],
