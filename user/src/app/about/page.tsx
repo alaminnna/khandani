@@ -87,7 +87,7 @@ export default function AboutPage() {
             />
           </p>
           <div className="pt-2">
-            <Link
+            <Link prefetch={false}
               href="/products"
               className="inline-flex h-11 items-center rounded-xl bg-[#0B2E1F] px-6 text-sm font-semibold text-[#FBF6EC] hover:bg-[#143d2c] transition-colors"
             >

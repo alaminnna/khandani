@@ -50,7 +50,7 @@ export function SiteHeader({
           className="marquee-wrapper flex h-8 items-center overflow-hidden text-[11px] sm:text-xs font-bn font-medium text-gold-50"
           style={{ backgroundColor: settings.promo_bar.bg_color || '#0B2E1F' }}
         >
-          <Link
+          <Link prefetch={false}
             href={settings.promo_bar.link || '/products'}
             className="animate-top-marquee items-center whitespace-nowrap hover:underline"
           >

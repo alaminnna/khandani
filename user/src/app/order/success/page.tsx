@@ -162,14 +162,14 @@ function SuccessInner() {
 
       {/* Action Buttons (clean: Track + Home only) */}
       <div className="no-print mx-auto mt-8 max-w-[360px] grid gap-2.5 sm:grid-cols-2">
-        <Link
+        <Link prefetch={false}
           href={`/track?order_number=${encodeURIComponent(activeOrderNo)}&phone=${encodeURIComponent(activePhone)}`}
           className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl bg-[#0B2E1F] font-bn text-sm font-semibold text-[#FBF6EC] hover:bg-[#143d2c] active:scale-[0.98] transition-colors"
         >
           <Truck className="h-4 w-4 text-[#E3B341]" />
           {isEn ? 'Track Order' : 'অর্ডার ট্র্যাক করুন'}
         </Link>
-        <Link
+        <Link prefetch={false}
           href="/"
           className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] font-bn text-sm font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD] active:scale-[0.98] transition-colors"
         >

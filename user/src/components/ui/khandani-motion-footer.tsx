@@ -115,7 +115,7 @@ function MagneticPill({
 
   if (href) {
     return (
-      <Link
+      <Link prefetch={false}
         ref={ref as React.RefObject<HTMLAnchorElement>}
         href={href}
         aria-label={ariaLabel}

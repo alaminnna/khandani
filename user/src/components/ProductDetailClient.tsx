@@ -212,7 +212,7 @@ export function ProductDetailClient({
         >
           <Phone className="h-4 w-4 text-gold-700" />
         </a>
-        <Link
+        <Link prefetch={false}
           href="/cart"
           aria-label={`Cart (${cartCount})`}
           className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-forest-900 text-gold-50"
@@ -338,7 +338,7 @@ export function ProductDetailClient({
         {/* Details Column */}
         <div className="flex flex-col space-y-4">
           <div>
-            <Link
+            <Link prefetch={false}
               href={`/category/${product.category_slug}`}
               className="text-base text-[#A36F0D] leading-none hover:underline"
               style={{ fontFamily: '"Palm Coffee", cursive' }}

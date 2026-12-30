@@ -78,7 +78,7 @@ export default async function ProductsPage({
       ) : (
         <div className="mt-12 rounded-2xl border border-dashed border-border bg-card p-12 text-center font-bn space-y-3">
           <p className="text-lg font-bold">কোনো পণ্য পাওয়া যায়নি</p>
-          <Link href="/products" className="inline-block rounded-lg bg-forest-900 px-5 py-2 text-sm font-semibold text-gold-50">
+          <Link prefetch={false} href="/products" className="inline-block rounded-lg bg-forest-900 px-5 py-2 text-sm font-semibold text-gold-50">
             সব পণ্য দেখুন
           </Link>
         </div>

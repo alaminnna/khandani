@@ -47,7 +47,7 @@ export function ConsentBanner() {
             {isEn ? (
               <>
                 We use cookies for basic analytics & smoother checkout. Read our{' '}
-                <Link href="/privacy" className="font-semibold underline text-[#A36F0D] dark:text-[#E3B341]">
+                <Link prefetch={false} href="/privacy" className="font-semibold underline text-[#A36F0D] dark:text-[#E3B341]">
                   Privacy Policy
                 </Link>
                 .
@@ -55,7 +55,7 @@ export function ConsentBanner() {
             ) : (
               <>
                 ভালো অভিজ্ঞতা ও সাইট বিশ্লেষণের জন্য আমরা কুকি ব্যবহার করি। বিস্তারিত জানুন{' '}
-                <Link href="/privacy" className="font-semibold underline text-[#A36F0D] dark:text-[#E3B341]">
+                <Link prefetch={false} href="/privacy" className="font-semibold underline text-[#A36F0D] dark:text-[#E3B341]">
                   প্রাইভেসি পলিসি
                 </Link>
                 -তে।

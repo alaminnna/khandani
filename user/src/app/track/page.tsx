@@ -660,7 +660,7 @@ function TrackInner() {
           <Phone className="h-4 w-4 text-[#0B2E1F] shrink-0" />
           <span>{isEn ? 'Support: 9 AM–9 PM' : 'সাপোর্ট: সকাল ৯–রাত ৯'}</span>
         </a>
-        <Link
+        <Link prefetch={false}
           href="/delivery-return"
           className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] px-3 py-2.5 hover:bg-[#F3ECDD]"
         >

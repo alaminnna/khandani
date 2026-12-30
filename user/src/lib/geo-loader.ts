@@ -56,56 +56,67 @@ export interface BdCityArea {
   zone: DeliveryZoneId;
 }
 
-interface PhpMyAdminTable<T> {
-  type: string;
-  data?: T[];
+interface BdGeoBundle {
+  divisions: BdDivision[];
+  districts: BdDistrict[];
+  upazilas: BdUpazila[];
+  city_corporations: BdCityCorporation[];
+  city_areas: BdCityArea[];
 }
 
 // Strict district-scoped suburb fallback (avoids Kaliganj in Jhenaidah/Lalmonirhat/Satkhira bug)
 const DHAKA_SUBURB_UPAZILAS = new Set(['savar', 'keraniganj', 'dhamrai', 'dohar', 'nawabganj']);
 
-let cachedDivisions: BdDivision[] | null = null;
-let cachedDistricts: BdDistrict[] | null = null;
-let cachedUpazilas: BdUpazila[] | null = null;
-let cachedCityCorps: BdCityCorporation[] | null = null;
-let cachedCityAreas: BdCityArea[] | null = null;
+let cachedBundle: BdGeoBundle | null = null;
+let inflightBundle: Promise<BdGeoBundle> | null = null;
 
-async function fetchTableData<T>(url: string): Promise<T[]> {
-  const res = await fetch(url);
-  if (!res.ok) return [];
-  const raw = (await res.json()) as Array<PhpMyAdminTable<T>>;
-  const table = raw.find((x) => x.type === 'table' && Array.isArray(x.data));
-  return table?.data ?? [];
+/**
+ * Single HTTP request for the entire Bangladesh geo dataset (divisions + districts + upazilas + city corps + areas).
+ * Replaces 5 separate JSON fetches (~1.8s waterfall -> 1 cached immutable request).
+ */
+async function loadGeoBundle(): Promise<BdGeoBundle> {
+  if (cachedBundle) return cachedBundle;
+  if (inflightBundle) return inflightBundle;
+  inflightBundle = (async () => {
+    const res = await fetch('/geo/bd-geo.json');
+    if (!res.ok) {
+      return { divisions: [], districts: [], upazilas: [], city_corporations: [], city_areas: [] };
+    }
+    const raw = (await res.json()) as Partial<BdGeoBundle>;
+    cachedBundle = {
+      divisions: Array.isArray(raw.divisions) ? raw.divisions : [],
+      districts: Array.isArray(raw.districts) ? raw.districts : [],
+      upazilas: Array.isArray(raw.upazilas) ? raw.upazilas : [],
+      city_corporations: Array.isArray(raw.city_corporations) ? raw.city_corporations : [],
+      city_areas: Array.isArray(raw.city_areas) ? raw.city_areas : [],
+    };
+    return cachedBundle;
+  })();
+  try {
+    return await inflightBundle;
+  } finally {
+    inflightBundle = null;
+  }
 }
 
 export async function loadBdDivisions(): Promise<BdDivision[]> {
-  if (cachedDivisions) return cachedDivisions;
-  cachedDivisions = await fetchTableData<BdDivision>('/geo/divisions.json');
-  return cachedDivisions;
+  return (await loadGeoBundle()).divisions;
 }
 
 export async function loadBdDistricts(): Promise<BdDistrict[]> {
-  if (cachedDistricts) return cachedDistricts;
-  cachedDistricts = await fetchTableData<BdDistrict>('/geo/districts.json');
-  return cachedDistricts;
+  return (await loadGeoBundle()).districts;
 }
 
 export async function loadBdUpazilas(): Promise<BdUpazila[]> {
-  if (cachedUpazilas) return cachedUpazilas;
-  cachedUpazilas = await fetchTableData<BdUpazila>('/geo/upazilas.json');
-  return cachedUpazilas;
+  return (await loadGeoBundle()).upazilas;
 }
 
 export async function loadBdCityCorporations(): Promise<BdCityCorporation[]> {
-  if (cachedCityCorps) return cachedCityCorps;
-  cachedCityCorps = await fetchTableData<BdCityCorporation>('/geo/city_corporations.json');
-  return cachedCityCorps;
+  return (await loadGeoBundle()).city_corporations;
 }
 
 export async function loadBdCityAreas(): Promise<BdCityArea[]> {
-  if (cachedCityAreas) return cachedCityAreas;
-  cachedCityAreas = await fetchTableData<BdCityArea>('/geo/city_areas.json');
-  return cachedCityAreas;
+  return (await loadGeoBundle()).city_areas;
 }
 
 export function resolveZoneFromGeo(
@@ -131,13 +142,8 @@ export async function searchBdPlaces(query: string) {
   const raw = query.trim();
   const q = raw.toLowerCase();
   if (q.length < 2) return [];
-  const [divisions, districts, upazilas, cityCorps, cityAreas] = await Promise.all([
-    loadBdDivisions(),
-    loadBdDistricts(),
-    loadBdUpazilas(),
-    loadBdCityCorporations(),
-    loadBdCityAreas(),
-  ]);
+  const { divisions, districts, upazilas, city_corporations: cityCorps, city_areas: cityAreas } =
+    await loadGeoBundle();
   const divMap = new Map(divisions.map((d) => [d.id, d]));
   const dMap = new Map(districts.map((d) => [d.id, d]));
 

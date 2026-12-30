@@ -45,7 +45,7 @@ export default function TermsPage() {
           <p className="text-sm leading-relaxed text-muted-foreground">
             ডেলিভারি সময় অর্ডার নিশ্চিতকরণের পর থেকে আনুমানিক হিসাব (ঢাকার ভিতরে ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা,
             ঢাকার বাইরে ৪৮–৭২ ঘণ্টা)। চার্জ পণ্যের ওজন ও এলাকা অনুযায়ী স্বয়ংক্রিয়ভাবে হিসাব হয়। বিস্তারিত জানতে{' '}
-            <Link href="/delivery-return" className="font-semibold underline text-foreground">
+            <Link prefetch={false} href="/delivery-return" className="font-semibold underline text-foreground">
               ডেলিভারি ও রিটার্ন নীতি
             </Link>{' '}
             দেখুন।

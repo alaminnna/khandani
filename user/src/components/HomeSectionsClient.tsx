@@ -241,7 +241,7 @@ export function HomeSectionsClient({
                   ? 'Carefully selected mustard seeds are cold-pressed in a traditional wooden ghani to preserve natural pungency, aroma, and nutrition.'
                   : 'বাছাইকৃত দেশি সরিষার দানা থেকে ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে তেল তৈরি করা হয় যাতে প্রাকৃতিক ঝাঁজ, ঘ্রাণ ও পুষ্টি অটুট থাকে।'}
               </p>
-              <Link
+              <Link prefetch={false}
                 href="/about"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#0B2E1F]/25 px-5 py-2.5 text-sm font-bn font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD] transition-colors"
               >

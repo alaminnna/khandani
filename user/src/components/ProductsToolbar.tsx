@@ -96,7 +96,7 @@ export function ProductsToolbar({
               {isEn ? 'Category' : 'ক্যাটাগরি'}
             </p>
             <div className="flex flex-wrap gap-2">
-              <Link
+              <Link prefetch={false}
                 href="/products"
                 className={cn(
                   'rounded-full border px-3.5 py-1.5 text-xs font-bn font-semibold transition-colors',
@@ -108,7 +108,7 @@ export function ProductsToolbar({
                 {isEn ? 'All' : 'সব'}
               </Link>
               {categories.map((c) => (
-                <Link
+                <Link prefetch={false}
                   key={c.id}
                   href={`/category/${c.slug}`}
                   className={cn(

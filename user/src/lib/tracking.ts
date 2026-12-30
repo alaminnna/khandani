@@ -73,11 +73,27 @@ export function trackEvent(event: {
     window.fbq('track', event.event_name, fbData, { eventID: event_id });
   }
 
-  if (!USE_MOCKS) {
-    fetch(`${API_BASE}/events`, {
+  // Only forward high-value funnel events to Render CAPI (PageView/Search already hit Meta Pixel directly)
+  const shouldForwardCapi =
+    event.event_name === 'Purchase' ||
+    event.event_name === 'InitiateCheckout' ||
+    event.event_name === 'AddToCart' ||
+    event.event_name === 'ViewContent';
+
+  if (!USE_MOCKS && shouldForwardCapi) {
+    const bodyStr = JSON.stringify(payload);
+    const url = `${API_BASE}/events`;
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const sent = navigator.sendBeacon(
+        url,
+        new Blob([bodyStr], { type: 'application/json' })
+      );
+      if (sent) return;
+    }
+    fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: bodyStr,
       keepalive: true,
     }).catch(() => {});
   }

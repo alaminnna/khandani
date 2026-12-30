@@ -700,7 +700,7 @@ export function SimpleOrderClient({
         <h1 className="text-2xl font-bold text-[#0B2E1F]">
           {isEn ? 'No product selected' : 'কোনো পণ্য নির্বাচন করা হয়নি'}
         </h1>
-        <Link
+        <Link prefetch={false}
           href="/products"
           className="inline-block rounded-xl bg-[#0B2E1F] px-6 py-3 font-bold text-[#FBF6EC] hover:bg-[#143d2c]"
         >
@@ -1535,13 +1535,13 @@ export function SimpleOrderClient({
               className="no-print flex flex-col items-center gap-2 px-3 pt-1 animate-fade-up"
               style={{ animationDelay: '2.45s' }}
             >
-              <Link
+              <Link prefetch={false}
                 href={`/track?order_number=${encodeURIComponent(printedReceipt.order_number)}&phone=${encodeURIComponent(printedReceipt.phone || '')}`}
                 className="inline-flex h-11 w-full items-center justify-center rounded-full bg-[#E3B341] font-bn text-sm font-bold text-[#0B2E1F] shadow-sm hover:bg-[#ecc25a] active:scale-[0.98] transition-colors"
               >
                 {isEn ? 'Track Order' : 'অর্ডার ট্র্যাক করুন'}
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/"
                 className="inline-flex h-8 items-center justify-center font-bn text-xs font-medium text-[#FBF6EC]/85 hover:text-[#E3B341] transition-colors"
               >

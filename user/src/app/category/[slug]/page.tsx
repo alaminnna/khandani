@@ -92,7 +92,7 @@ export default async function CategoryPage({
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
       <JsonLd data={breadcrumb} />
       <nav aria-label="Breadcrumb" className="text-xs font-bn text-muted-foreground mb-4">
-        <Link href="/" className="hover:text-foreground">হোম</Link> /{' '}
+        <Link prefetch={false} href="/" className="hover:text-foreground">হোম</Link> /{' '}
         <span className="text-foreground font-semibold">{cat.name_bn}</span>
       </nav>
       <h1 className="font-bn text-3xl font-bold">
@@ -108,7 +108,7 @@ export default async function CategoryPage({
       ) : (
         <div className="mt-10 rounded-2xl border border-dashed border-border bg-card p-12 text-center font-bn space-y-3">
           <p className="text-lg font-bold">এই ক্যাটাগরির পণ্য শীঘ্রই আসছে</p>
-          <Link href="/products" className="inline-block rounded-lg bg-forest-900 px-5 py-2 text-sm font-semibold text-gold-50">
+          <Link prefetch={false} href="/products" className="inline-block rounded-lg bg-forest-900 px-5 py-2 text-sm font-semibold text-gold-50">
             অন্যান্য পণ্য দেখুন
           </Link>
         </div>
@@ -144,7 +144,7 @@ export default async function CategoryPage({
                   <td className="px-3 py-2 font-bold text-foreground">৳300</td>
                   <td className="px-3 py-2 text-muted-foreground line-through">৳340</td>
                   <td className="px-3 py-2">
-                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                    <Link prefetch={false} href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
                       অর্ডার করুন
                     </Link>
                   </td>
@@ -154,7 +154,7 @@ export default async function CategoryPage({
                   <td className="px-3 py-2 font-bold text-foreground">৳600</td>
                   <td className="px-3 py-2 text-muted-foreground line-through">৳680</td>
                   <td className="px-3 py-2">
-                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                    <Link prefetch={false} href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
                       অর্ডার করুন
                     </Link>
                   </td>
@@ -164,7 +164,7 @@ export default async function CategoryPage({
                   <td className="px-3 py-2 font-bold text-foreground">৳1,450</td>
                   <td className="px-3 py-2 text-muted-foreground line-through">৳1,700</td>
                   <td className="px-3 py-2">
-                    <Link href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
+                    <Link prefetch={false} href="/products/khandani-mustard-oil" className="font-semibold text-[#A36F0D] dark:text-[#E3B341] hover:underline">
                       অর্ডার করুন
                     </Link>
                   </td>

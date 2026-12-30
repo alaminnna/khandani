@@ -47,48 +47,56 @@ export interface BdCityArea {
   zone: DeliveryZoneId;
 }
 
-interface PhpMyAdminTable<T> {
-  type: string;
-  data?: T[];
+interface BdGeoBundle {
+  districts: BdDistrict[];
+  upazilas: BdUpazila[];
+  city_corporations: BdCityCorporation[];
+  city_areas: BdCityArea[];
 }
 
 const DHAKA_SUBURB_UPAZILAS = new Set(['savar', 'keraniganj', 'dhamrai', 'dohar', 'nawabganj']);
 
-let cachedDistricts: BdDistrict[] | null = null;
-let cachedUpazilas: BdUpazila[] | null = null;
-let cachedCityCorps: BdCityCorporation[] | null = null;
-let cachedCityAreas: BdCityArea[] | null = null;
+let cachedBundle: BdGeoBundle | null = null;
+let inflightBundle: Promise<BdGeoBundle> | null = null;
 
-async function fetchTableData<T>(url: string): Promise<T[]> {
-  const res = await fetch(url);
-  if (!res.ok) return [];
-  const raw = (await res.json()) as Array<PhpMyAdminTable<T>>;
-  const table = raw.find((x) => x.type === 'table' && Array.isArray(x.data));
-  return table?.data ?? [];
+async function loadGeoBundle(): Promise<BdGeoBundle> {
+  if (cachedBundle) return cachedBundle;
+  if (inflightBundle) return inflightBundle;
+  inflightBundle = (async () => {
+    const res = await fetch('/geo/bd-geo.json');
+    if (!res.ok) {
+      return { districts: [], upazilas: [], city_corporations: [], city_areas: [] };
+    }
+    const raw = (await res.json()) as Partial<BdGeoBundle>;
+    cachedBundle = {
+      districts: Array.isArray(raw.districts) ? raw.districts : [],
+      upazilas: Array.isArray(raw.upazilas) ? raw.upazilas : [],
+      city_corporations: Array.isArray(raw.city_corporations) ? raw.city_corporations : [],
+      city_areas: Array.isArray(raw.city_areas) ? raw.city_areas : [],
+    };
+    return cachedBundle;
+  })();
+  try {
+    return await inflightBundle;
+  } finally {
+    inflightBundle = null;
+  }
 }
 
 export async function loadBdDistricts(): Promise<BdDistrict[]> {
-  if (cachedDistricts) return cachedDistricts;
-  cachedDistricts = await fetchTableData<BdDistrict>('/geo/districts.json');
-  return cachedDistricts;
+  return (await loadGeoBundle()).districts;
 }
 
 export async function loadBdUpazilas(): Promise<BdUpazila[]> {
-  if (cachedUpazilas) return cachedUpazilas;
-  cachedUpazilas = await fetchTableData<BdUpazila>('/geo/upazilas.json');
-  return cachedUpazilas;
+  return (await loadGeoBundle()).upazilas;
 }
 
 export async function loadBdCityCorporations(): Promise<BdCityCorporation[]> {
-  if (cachedCityCorps) return cachedCityCorps;
-  cachedCityCorps = await fetchTableData<BdCityCorporation>('/geo/city_corporations.json');
-  return cachedCityCorps;
+  return (await loadGeoBundle()).city_corporations;
 }
 
 export async function loadBdCityAreas(): Promise<BdCityArea[]> {
-  if (cachedCityAreas) return cachedCityAreas;
-  cachedCityAreas = await fetchTableData<BdCityArea>('/geo/city_areas.json');
-  return cachedCityAreas;
+  return (await loadGeoBundle()).city_areas;
 }
 
 export function resolveZoneFromGeo(

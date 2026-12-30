@@ -12,7 +12,7 @@ export default async function NotFound() {
         <p className="font-bn text-sm text-muted-foreground">
           নিচের জনপ্রিয় পণ্যগুলো দেখুন অথবা হোমপেজে ফিরে যান। · Explore our popular products or return home.
         </p>
-        <Link href="/" className="mt-3 inline-block rounded-xl bg-forest-900 px-6 py-2.5 text-sm font-bn font-semibold text-gold-50 hover:bg-[#143d2c] transition-colors">
+        <Link prefetch={false} href="/" className="mt-3 inline-block rounded-xl bg-forest-900 px-6 py-2.5 text-sm font-bn font-semibold text-gold-50 hover:bg-[#143d2c] transition-colors">
           হোমে ফিরে যান / Go Home
         </Link>
       </div>

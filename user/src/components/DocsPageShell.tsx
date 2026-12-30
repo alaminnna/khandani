@@ -27,7 +27,7 @@ export function DocsHeader({
 
   return (
     <header className="space-y-4 border-b border-border pb-8">
-      <Link
+      <Link prefetch={false}
         href="/"
         className="inline-flex items-center gap-1.5 text-xs font-bn font-semibold text-muted-foreground hover:text-foreground transition-colors"
       >

@@ -45,7 +45,7 @@ export function ProductCard({ product }: { product: Product }) {
       </Link>
 
       <div className="flex flex-1 flex-col p-2.5 sm:p-3.5">
-        <Link
+        <Link prefetch={false}
           href={`/category/${product.category_slug}`}
           className="text-[10px] sm:text-[11px] font-semibold text-gold-700 hover:underline truncate"
         >

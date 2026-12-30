@@ -23,7 +23,7 @@ export default function CartPage() {
           <p className="font-bn text-lg font-bold text-[#0B2E1F]">
             {isEn ? 'Your cart is empty' : 'কার্ট খালি'}
           </p>
-          <Link href="/products" className="inline-block rounded-xl bg-[#0B2E1F] px-6 py-3 font-bn font-semibold text-[#FBF6EC]">
+          <Link prefetch={false} href="/products" className="inline-block rounded-xl bg-[#0B2E1F] px-6 py-3 font-bn font-semibold text-[#FBF6EC]">
             {isEn ? 'Browse Products' : 'পণ্য দেখুন'}
           </Link>
         </div>
@@ -59,7 +59,7 @@ export default function CartPage() {
             <p className="font-bn text-lg font-bold">
               {isEn ? 'Subtotal:' : 'সাবটোটাল:'} <span className="tabular-nums text-[#0B2E1F]">{formatBdt(subtotal)}</span>
             </p>
-            <Link href="/order" className="rounded-xl bg-[#0B2E1F] px-8 py-3 font-bn font-semibold text-[#FBF6EC]">
+            <Link prefetch={false} href="/order" className="rounded-xl bg-[#0B2E1F] px-8 py-3 font-bn font-semibold text-[#FBF6EC]">
               {isEn ? 'Order Now →' : 'অর্ডার করুন →'}
             </Link>
           </div>

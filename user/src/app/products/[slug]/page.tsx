@@ -157,8 +157,8 @@ export default async function ProductDetailPage({
       <JsonLd data={productSchema} />
       <JsonLd data={breadcrumbSchema} />
       <nav aria-label="Breadcrumb" className="mb-5 text-xs font-bn text-muted-foreground">
-        <Link href="/" className="hover:text-foreground">হোম</Link> /{' '}
-        <Link href={`/category/${product.category_slug}`} className="hover:text-foreground">{product.category}</Link> /{' '}
+        <Link prefetch={false} href="/" className="hover:text-foreground">হোম</Link> /{' '}
+        <Link prefetch={false} href={`/category/${product.category_slug}`} className="hover:text-foreground">{product.category}</Link> /{' '}
         <span className="text-foreground font-semibold">{product.name_bn}</span>
       </nav>
 
