@@ -210,7 +210,7 @@ export function HomeSectionsClient({
             <div className="relative aspect-[16/10] md:aspect-auto md:h-full min-h-[240px] bg-[#EFE7D6]">
               <Image
                 src="/images/202610071110_story-field.png"
-                alt={isEn ? 'Golden mustard fields sourced by Khandani Foods' : 'খানদানী ফুডসের সরিষার ক্ষেত'}
+                alt={isEn ? 'Golden mustard fields sourced by Khandani Food BD' : 'Khandani Food BD (খানদানী ফুড)-এর সরিষার ক্ষেত'}
                 fill
                 sizes="(max-width: 767px) 100vw, 50vw"
                 className="object-cover"
@@ -221,7 +221,7 @@ export function HomeSectionsClient({
                 className={isEn ? 'text-lg text-[#A36F0D] leading-none' : 'font-bn text-xs font-semibold text-[#A36F0D] leading-none'}
                 style={isEn ? { fontFamily: '"Palm Coffee", cursive' } : undefined}
               >
-                {isEn ? 'Our Craft & Purity' : 'আমাদের মান ও ঐতিহ্য'}
+                {isEn ? 'Khandani Food BD · Heritage' : 'Khandani Food BD · আমাদের ঐতিহ্য'}
               </p>
               <h2
                 className="text-2xl sm:text-3xl text-[#0B2E1F] leading-[1.32]"
@@ -238,16 +238,71 @@ export function HomeSectionsClient({
               </h2>
               <p className="font-bn text-sm sm:text-[15px] text-[#3D423A] leading-[1.7]">
                 {isEn
-                  ? 'Carefully selected mustard seeds are cold-pressed in a traditional wooden ghani to preserve natural pungency, aroma, and nutrition.'
-                  : 'বাছাইকৃত দেশি সরিষার দানা থেকে ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে তেল তৈরি করা হয় যাতে প্রাকৃতিক ঝাঁজ, ঘ্রাণ ও পুষ্টি অটুট থাকে।'}
+                  ? 'At Khandani Food BD (khandanifood.bd), carefully selected mustard seeds are cold-pressed in a traditional wooden ghani to preserve natural pungency, aroma, and nutrition.'
+                  : 'Khandani Food BD (খানদানী ফুড · khandanifood)-এ বাছাইকৃত দেশি সরিষার দানা থেকে ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে তেল তৈরি করা হয় যাতে প্রাকৃতিক ঝাঁজ, ঘ্রাণ ও পুষ্টি অটুট থাকে।'}
               </p>
               <Link prefetch={false}
                 href="/about"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#0B2E1F]/25 px-5 py-2.5 text-sm font-bn font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD] transition-colors"
               >
-                {isEn ? 'Learn More' : 'আমাদের সম্পর্কে জানুন'}
+                {isEn ? 'About Khandani Food BD' : 'খানদানী ফুড সম্পর্কে জানুন'}
               </Link>
             </div>
+          </div>
+        </Reveal>
+      </section>
+
+      {/* Brand FAQ (matches FAQPage JSON-LD 1:1) */}
+      <section className="mx-auto max-w-7xl px-4 pb-12 sm:px-6 sm:pb-16">
+        <Reveal>
+          <SectionHeading
+            isEn={isEn}
+            eyebrow={isEn ? 'Quick Answers' : 'সাধারণ প্রশ্ন'}
+            title={isEn ? 'About Khandani Food BD' : 'খানদানী ফুড সম্পর্কে প্রশ্নোত্তর'}
+          />
+          <div className="mt-5 grid gap-3 md:grid-cols-3">
+            {(isEn
+              ? [
+                  {
+                    q: 'What does Khandani Food BD (khandanifood.bd) sell?',
+                    a: 'Khandani Food BD offers 100% pure cold-pressed wooden ghani mustard oil in 1L, 2L, and 5L packs.',
+                  },
+                  {
+                    q: 'How can I order from Khandani Food?',
+                    a: 'Order directly on khandanifood.bd with Cash on Delivery, or call +880 18 9631 5082.',
+                  },
+                  {
+                    q: 'What is the delivery time in Bangladesh?',
+                    a: 'Typically 24h inside Dhaka, 24–48h in Dhaka suburbs, and 48–72h nationwide.',
+                  },
+                ]
+              : [
+                  {
+                    q: 'Khandani Food BD (khandanifood.bd) কী বিক্রি করে?',
+                    a: 'Khandani Food BD (খানদানী ফুড) ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে ভাঙা ১০০% খাঁটি সরিষার তেল বিক্রি করে (১ লিটার, ২ লিটার এবং ৫ লিটার)।',
+                  },
+                  {
+                    q: 'Khandani Food থেকে কীভাবে অর্ডার করবো?',
+                    a: 'সরাসরি khandanifood.bd ওয়েবসাইট থেকে পণ্য নির্বাচন করে ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন। অথবা কল করুন +880 18 9631 5082 নম্বরে।',
+                  },
+                  {
+                    q: 'সারা বাংলাদেশে ডেলিভারি সময় কত?',
+                    a: 'ঢাকার ভিতরে সাধারণত ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা এবং ঢাকার বাইরে ৪৮–৭২ ঘণ্টার মধ্যে ক্যাশ অন ডেলিভারি করা হয়।',
+                  },
+                ]
+            ).map((item) => (
+              <details
+                key={item.q}
+                className="group rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-4 open:border-[#D9A441]"
+              >
+                <summary className="cursor-pointer list-none font-bn text-sm font-bold text-[#0B2E1F]">
+                  {item.q}
+                </summary>
+                <p className="mt-2 font-bn text-xs sm:text-sm text-[#3D423A] leading-relaxed">
+                  {item.a}
+                </p>
+              </details>
+            ))}
           </div>
         </Reveal>
       </section>

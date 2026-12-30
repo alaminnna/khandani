@@ -76,10 +76,10 @@ export function SiteHeader({
           scrolled ? 'h-14' : 'h-16'
         )}
       >
-        <Link href="/" prefetch={false} className="flex items-center gap-2 shrink-0 min-w-0">
+        <Link href="/" prefetch={false} aria-label="Khandani Food BD home" className="flex items-center gap-2 shrink-0 min-w-0">
           <Image
             src={settings.logo}
-            alt={settings.site_name}
+            alt="Khandani Food BD — খানদানী ফুড"
             width={36}
             height={36}
             priority

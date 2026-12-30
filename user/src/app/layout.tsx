@@ -44,48 +44,52 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(baseUrl),
     title: {
-      default: settings.seo_title_bn,
-      template: `%s | ${settings.site_name}`,
+      default: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      template: `%s | Khandani Food BD`,
     },
-    description: settings.seo_description_bn,
+    description:
+      'Khandani Food BD (khandanifood.bd) — খানদানী ফুড। ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L), আসল ঝাঁজ ও ঘ্রাণ, সারা দেশে ক্যাশ অন ডেলিভারি।',
     keywords: [
-      'khandani food',
-      'khandani foods',
       'khandanifood',
-      'khandanifoods',
+      'khandani food',
+      'khandani food bd',
+      'khandanifood bd',
       'khandanifood.bd',
       'খানদানী ফুড',
-      'খানদানী ফুডস',
+      'খানদানী ফুড বিডি',
       'খানদানী সরিষার তেল',
       'সরিষার তেল',
       'খাঁটি সরিষার তেল',
       'খাঁটি সরিষার তেল দাম',
       'ঘানি ভাঙা সরিষার তেল',
-      'ঘানি ভাঙা সরিষার তেল ঢাকা',
       'sorisar tel',
       'khati sorisar tel',
       'ghani bhanga sorisar tel',
-      'sorishar tel dam',
       'pure mustard oil bangladesh',
       'cold pressed mustard oil price in Bangladesh',
-      'cash on delivery mustard oil BD',
     ],
     openGraph: {
       type: 'website',
       url: baseUrl,
       locale: 'bn_BD',
-      siteName: settings.site_name,
+      siteName: 'Khandani Food BD',
+      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      description:
+        'Khandani Food BD (khandanifood.bd) — খানদানী ফুড। ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L), সারা দেশে ক্যাশ অন ডেলিভারি।',
       images: [
         {
           url: '/images/og-khandani.jpg',
           width: 1200,
           height: 630,
-          alt: 'Khandani Food — Pure Cold-Pressed Mustard Oil Bangladesh',
+          alt: 'Khandani Food BD — খানদানী ফুড | Pure Cold-Pressed Mustard Oil Bangladesh',
         },
       ],
     },
     twitter: {
       card: 'summary_large_image',
+      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      description:
+        'Khandani Food BD (khandanifood.bd) — খাঁটি ঘানি ভাঙা সরিষার তেল (1L/2L/5L), সারা দেশে ক্যাশ অন ডেলিভারি।',
       images: ['/images/og-khandani.jpg'],
     },
     icons: {
@@ -115,23 +119,26 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     getCategories(),
   ]);
 
+  const logoUrl = settings.logo.startsWith('http')
+    ? settings.logo
+    : `${settings.canonical_domain}${settings.logo.startsWith('/') ? '' : '/'}${settings.logo}`;
+
+  const brandAliases = [
+    'Khandani Food',
+    'Khandani Food BD',
+    'khandanifood',
+    'khandanifood bd',
+    'খানদানী ফুড',
+    'khandanifood.bd',
+  ];
+
   const orgSchema = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
-    name: settings.site_name,
-    alternateName: [
-      'Khandani Food',
-      'Khandani Foods',
-      'KhandaniFood',
-      'KhandaniFoods',
-      'খানদানী ফুড',
-      'খানদানী ফুডস',
-      'khandanifood.bd',
-    ],
+    name: 'Khandani Food',
+    alternateName: brandAliases,
     url: settings.canonical_domain,
-    logo: settings.logo.startsWith('http')
-      ? settings.logo
-      : `${settings.canonical_domain}${settings.logo.startsWith('/') ? '' : '/'}${settings.logo}`,
+    logo: logoUrl,
     telephone: settings.support_phone,
     areaServed: 'BD',
     address: {
@@ -149,10 +156,33 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     sameAs: [settings.facebook].filter(Boolean),
   };
 
+  const storeSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Store',
+    name: 'Khandani Food BD',
+    alternateName: brandAliases,
+    description:
+      'Khandani Food BD (khandanifood.bd) — traditional cold-pressed pure mustard oil (1L, 2L, 5L) delivered nationwide in Bangladesh with Cash on Delivery.',
+    url: settings.canonical_domain,
+    image: `${settings.canonical_domain}/images/og-khandani.jpg`,
+    logo: logoUrl,
+    telephone: settings.support_phone,
+    currenciesAccepted: 'BDT',
+    paymentAccepted: 'Cash on Delivery',
+    areaServed: 'BD',
+    address: {
+      '@type': 'PostalAddress',
+      addressLocality: 'Dhaka',
+      addressCountry: 'BD',
+    },
+    sameAs: [settings.facebook].filter(Boolean),
+  };
+
   const websiteSchema = {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
-    name: settings.site_name,
+    name: 'Khandani Food BD',
+    alternateName: ['Khandani Food', 'khandanifood', 'খানদানী ফুড'],
     url: settings.canonical_domain,
     potentialAction: {
       '@type': 'SearchAction',
@@ -188,6 +218,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body className="flex min-h-[100svh] flex-col">
         <JsonLd data={orgSchema} />
+        <JsonLd data={storeSchema} />
         <JsonLd data={websiteSchema} />
         <AnalyticsScripts settings={settings} />
         {settings.maintenance_mode ? (
