@@ -1,7 +1,30 @@
+'use client';
+
+import { useEffect, useState } from 'react';
 import Script from 'next/script';
 import type { PublicSettings } from '@/lib/types';
 
+function hasAnalyticsConsent(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem('kf_consent_v1') !== 'declined';
+  } catch {
+    return true;
+  }
+}
+
 export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
+  const [allowed, setAllowed] = useState(false);
+
+  useEffect(() => {
+    setAllowed(hasAnalyticsConsent());
+    const onStorage = () => setAllowed(hasAnalyticsConsent());
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  if (!allowed) return null;
+
   return (
     <>
       {settings.gtm_enabled && settings.google_tag_manager_id && (

@@ -103,6 +103,7 @@ async fn main() {
         .route("/orders", post(routes::public::create_order))
         .route("/orders/track", get(routes::public::track_order))
         .route("/webhooks/steadfast", post(routes::public::webhook_steadfast))
+        .route("/events", post(routes::public::forward_capi_event))
         // Admin Auth & Full CRUD (JWT + Owner 403 enforcement)
         .route("/admin/login", post(routes::admin::login))
         .route("/admin/auth/change-password", post(routes::admin::change_password))

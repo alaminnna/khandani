@@ -1,7 +1,9 @@
 'use client';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/+$/, '');
-const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'true') === 'true';
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+).replace(/\/+$/, '');
+const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'false') === 'true';
 
 declare global {
   interface Window {
@@ -20,8 +22,23 @@ export function trackEvent(event: {
   items?: Array<{ id: string; name: string; price: number; quantity: number }>;
 }) {
   if (typeof window === 'undefined') return;
-  const event_id = `evt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-  const payload = { ...event, event_id, currency: 'BDT', page_url: window.location.href };
+  try {
+    if (localStorage.getItem('kf_consent_v1') === 'declined') return;
+  } catch {
+    // ignore storage errors
+  }
+
+  // Deterministic event_id for Purchase ensures exact browser + server CAPI deduplication
+  const event_id =
+    event.event_name === 'Purchase' && event.order_id
+      ? `pur_${event.order_id}`
+      : `evt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  const payload = {
+    ...event,
+    event_id,
+    currency: 'BDT',
+    page_url: window.location.href,
+  };
 
   const gaMap = {
     PageView: 'page_view',
@@ -46,7 +63,14 @@ export function trackEvent(event: {
   window.dataLayer.push({ event: gaMap[event.event_name], event_id, ecommerce: payload });
 
   if (typeof window.fbq === 'function') {
-    window.fbq('track', event.event_name, { ...event, currency: 'BDT' }, { eventID: event_id });
+    const fbData: Record<string, unknown> = { currency: 'BDT' };
+    if (event.value !== undefined) fbData.value = event.value;
+    if (event.content_ids?.length) {
+      fbData.content_ids = event.content_ids;
+      fbData.content_type = 'product';
+    }
+    if (event.order_id) fbData.order_id = event.order_id;
+    window.fbq('track', event.event_name, fbData, { eventID: event_id });
   }
 
   if (!USE_MOCKS) {
@@ -56,7 +80,5 @@ export function trackEvent(event: {
       body: JSON.stringify(payload),
       keepalive: true,
     }).catch(() => {});
-  } else {
-    console.debug('[KF Next Tracking]', payload);
   }
 }

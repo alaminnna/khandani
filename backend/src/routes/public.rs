@@ -777,6 +777,98 @@ pub async fn webhook_steadfast(
     Ok(Json(json!({ "ok": true, "status": "received" })))
 }
 
+/// Public browser->server Meta CAPI event forwarder (event_id deduplication, zero raw PII).
+pub async fn forward_capi_event(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Json<Value> {
+    let Some(pool) = state.pool.as_ref() else {
+        return Json(json!({ "ok": false, "skipped": "db_unavailable" }));
+    };
+
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT CAST(value_json AS CHAR) FROM settings WHERE `key` = 'integrations_secrets' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let raw: Value = row
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let enabled = raw
+        .pointer("/analytics/meta_capi_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let pixel_id = raw
+        .pointer("/analytics/meta_pixel_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let token = raw
+        .pointer("/analytics/meta_capi_token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let test_code = raw
+        .pointer("/analytics/meta_capi_test_code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+
+    if !enabled || pixel_id.is_empty() || token.is_empty() {
+        return Json(json!({ "ok": true, "forwarded": false }));
+    }
+
+    let event_name = payload.get("event_name").and_then(Value::as_str).unwrap_or("");
+    let event_id = payload.get("event_id").and_then(Value::as_str).unwrap_or("");
+    if event_name.is_empty() || event_id.is_empty() {
+        return Json(json!({ "ok": false, "error": "missing_event_fields" }));
+    }
+
+    let mut custom_data = serde_json::Map::new();
+    custom_data.insert("currency".into(), json!("BDT"));
+    if let Some(v) = payload.get("value") {
+        custom_data.insert("value".into(), v.clone());
+    }
+    if let Some(ids) = payload.get("content_ids") {
+        custom_data.insert("content_ids".into(), ids.clone());
+        custom_data.insert("content_type".into(), json!("product"));
+    }
+    if let Some(oid) = payload.get("order_id") {
+        custom_data.insert("order_id".into(), oid.clone());
+    }
+
+    let mut body = json!({
+        "data": [{
+            "event_name": event_name,
+            "event_time": chrono::Utc::now().timestamp(),
+            "event_id": event_id,
+            "action_source": "website",
+            "event_source_url": payload.get("page_url").and_then(Value::as_str).unwrap_or("https://khandanifood.bd"),
+            "custom_data": Value::Object(custom_data)
+        }]
+    });
+    if !test_code.is_empty() {
+        body["test_event_code"] = json!(test_code);
+    }
+
+    let url = format!("https://graph.facebook.com/v20.0/{pixel_id}/events?access_token={token}");
+    let client = state.http_client.clone();
+    tokio::spawn(async move {
+        let _ = client
+            .post(&url)
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(6))
+            .send()
+            .await;
+    });
+
+    Json(json!({ "ok": true, "forwarded": true, "event_id": event_id }))
+}
+
 /// Public cached proxy for Backblaze B2 `allPrivate` bucket images.
 /// Caches B2 auth token in memory for 12 hours and returns 1-year immutable Cache-Control
 /// so browsers / Cloudflare Edge cache aggressively with ZERO repeat B2 egress.
