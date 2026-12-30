@@ -1204,19 +1204,46 @@ pub async fn get_audit_log(
     Ok(Json(json!(items)))
 }
 
+#[derive(Deserialize, Default)]
+pub struct OrdersQuery {
+    pub status: Option<String>,
+    pub search: Option<String>,
+    pub courier: Option<String>,
+    pub page: Option<i64>,
+}
+
 pub async fn get_orders(
     headers: HeaderMap,
     State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<OrdersQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+
+    let status_filter = q
+        .status
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+    let search_filter = q
+        .search
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    let courier_filter = q
+        .courier
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+
     let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String)>(
         "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR) \
-         FROM orders ORDER BY created_at DESC LIMIT 50",
+         FROM orders ORDER BY created_at DESC LIMIT 500",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
+
     let item_rows = sqlx::query_as::<_, (String, String, String, String, i32, i32, i32)>(
         "SELECT order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt FROM order_items",
     )
@@ -1234,8 +1261,27 @@ pub async fn get_orders(
             "line_total_bdt": line_total_bdt
         }));
     }
-    let items: Vec<Value> = rows
+
+    let filtered: Vec<Value> = rows
         .into_iter()
+        .filter(|(_id, order_number, customer_name, phone, address, _area, status, _sub, _del, _tot, _ca)| {
+            if let Some(st) = &status_filter {
+                if status.to_lowercase() != *st {
+                    return false;
+                }
+            }
+            if courier_filter.is_some() {
+                // No courier booked yet on legacy orders rows; return accurate 0 matches instead of ignoring filter
+                return false;
+            }
+            if let Some(term) = &search_filter {
+                let hay = format!("{} {} {} {}", order_number, customer_name, phone, address).to_lowercase();
+                if !hay.contains(term.as_str()) {
+                    return false;
+                }
+            }
+            true
+        })
         .map(|(id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at)| {
             let iso_created = created_at.replace(' ', "T") + "Z";
             let order_items = items_by_order.remove(&id).unwrap_or_default();
@@ -1266,7 +1312,18 @@ pub async fn get_orders(
             })
         })
         .collect();
-    Ok(Json(json!({ "items": items, "total": items.len() })))
+
+    let total = filtered.len();
+    let page = q.page.unwrap_or(1).max(1) as usize;
+    let per_page = 50usize;
+    let start = (page - 1) * per_page;
+    let page_items: Vec<Value> = if start < filtered.len() {
+        filtered.into_iter().skip(start).take(per_page).collect()
+    } else {
+        vec![]
+    };
+
+    Ok(Json(json!({ "items": page_items, "total": total, "page": page })))
 }
 
 pub async fn get_order_by_id(
