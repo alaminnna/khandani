@@ -114,11 +114,25 @@ export function AnimatedReceiptPrinter({
   };
 
   const handlePrint = () => {
-    playFeedback('tap');
+    playFeedback('print');
     setPhase('done');
-    if (typeof window !== 'undefined') {
-      requestAnimationFrame(() => window.print());
-    }
+    if (typeof window === 'undefined') return;
+
+    const onAfterPrint = () => {
+      playFeedback('success');
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+    window.addEventListener('afterprint', onAfterPrint, { once: true });
+
+    requestAnimationFrame(() => {
+      try {
+        window.print();
+      } catch {
+        window.removeEventListener('afterprint', onAfterPrint);
+        playFeedback('error');
+        toast.error(isEn ? 'Print failed or blocked' : 'প্রিন্ট করা যায়নি');
+      }
+    });
   };
 
   return (

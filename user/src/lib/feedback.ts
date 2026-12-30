@@ -52,7 +52,7 @@ function prefersReducedMotion(): boolean {
  * Zero audio files, zero autoplay — runs strictly on user gesture.
  * Gracefully degrades on iOS Safari (no navigator.vibrate).
  */
-export function playFeedback(kind: 'tap' | 'success' | 'error' = 'tap'): void {
+export function playFeedback(kind: 'tap' | 'success' | 'error' | 'print' = 'tap'): void {
   if (typeof window === 'undefined' || !isFeedbackEnabled()) return;
 
   // 1. Haptic vibration (skipped when reduced-motion preferred or unsupported)
@@ -60,6 +60,7 @@ export function playFeedback(kind: 'tap' | 'success' | 'error' = 'tap'): void {
     try {
       if (kind === 'tap') navigator.vibrate(10);
       else if (kind === 'success') navigator.vibrate([30, 50, 30]);
+      else if (kind === 'print') navigator.vibrate([40, 60, 40, 60, 120]);
       else navigator.vibrate([80, 40, 80]);
     } catch {
       // ignore unsupported vibration calls
@@ -72,7 +73,23 @@ export function playFeedback(kind: 'tap' | 'success' | 'error' = 'tap'): void {
 
   const now = ctx.currentTime;
   try {
-    if (kind === 'tap') {
+    if (kind === 'print') {
+      // Subtle 3-pulse mechanical thermal feed cue
+      [0, 0.085, 0.17].forEach((offset, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = now + offset;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(idx === 2 ? 420 : 320, t);
+        osc.frequency.exponentialRampToValueAtTime(190, t + 0.048);
+        gain.gain.setValueAtTime(0.04, t);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.052);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.055);
+      });
+    } else if (kind === 'tap') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
