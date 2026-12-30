@@ -42,24 +42,17 @@ export async function generateMetadata({
           'cold pressed mustard oil Bangladesh',
           'mustard oil price in Bangladesh',
         ]
-      : slug === 'dates'
-        ? [
-            'প্রিমিয়াম খেজুর দাম বাংলাদেশ',
-            'খেজুর ১ কেজি দাম',
-            'dates price in Bangladesh',
-            'premium khejur online BD',
-          ]
-        : [cat.name_bn, cat.name, 'Khandani Foods', 'খানদানী ফুডস'];
+      : [cat.name_bn, cat.name, 'Khandani Food BD', 'খানদানী ফুড'];
 
   return {
     title: `${cat.name_bn} (${cat.name}) — খাঁটি ও প্রাকৃতিক`,
-    description: `${cat.name_bn} (${cat.name}) — খাঁটি ও প্রাকৃতিক পণ্য সারা বাংলাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করুন।`,
+    description: `${cat.name_bn} (${cat.name}) — Khandani Food BD-এর খাঁটি ও প্রাকৃতিক পণ্য সারা বাংলাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করুন।`,
     keywords,
     alternates: { canonical: `/category/${cat.slug}` },
     robots: isEmpty ? { index: false, follow: true } : undefined,
     openGraph: {
       url: `/category/${cat.slug}`,
-      title: `${cat.name_bn} (${cat.name}) — খানদানী ফুডস`,
+      title: `${cat.name_bn} (${cat.name}) — Khandani Food BD`,
       description: `${cat.name_bn} — খাঁটি ও প্রাকৃতিক পণ্য সারা বাংলাদেশে ক্যাশ অন ডেলিভারি।`,
     },
   };
@@ -121,7 +114,7 @@ export default async function CategoryPage({
               খাঁটি ঘানি ভাঙা সরিষার তেল — দাম ও পরিচিতি (Sorishar Tel Price in BD)
             </h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              খানদানী ফুডসের <strong>ঘানি ভাঙা খাঁটি সরিষার তেল</strong> বাছাইকৃত দেশি সরিষা থেকে
+              Khandani Food BD (খানদানী ফুড)-এর <strong>ঘানি ভাঙা খাঁটি সরিষার তেল</strong> বাছাইকৃত দেশি সরিষা থেকে
               ঐতিহ্যবাহী ঠান্ডা চাপে (cold-pressed) তৈরি করা হয়। কোনো কেমিক্যাল বা কৃত্রিম ঝাঁজ
               মেশানো হয় না, তাই প্রাকৃতিক ঘ্রাণ, রঙ ও আসল ঝাঁজ অটুট থাকে। ঢাকার ভিতরে ও সারা
               বাংলাদেশে ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন।
@@ -180,7 +173,14 @@ export default async function CategoryPage({
               </h3>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 খাঁটি ঘানি ভাঙা সরিষার তেলে স্বাভাবিক ও তীব্র প্রাকৃতিক ঝাঁজ থাকে, তেল গাঢ় সোনালি
-                হয় এবং ঠান্ডা আবহাওয়ায় জমে না। রান্নার সময় ও ভর্তায় এর আসল ঘ্রাণ আলাদা করে বোঝা যায়।
+                হয় এবং ঠান্ডা আবহাওয়ায় জমে না। রান্নার সময় ও ভর্তায় এর আসল ঘ্রাণ আলাদা করে বোঝা যায়।{' '}
+                <Link
+                  prefetch={false}
+                  href="/guides/khati-sorisar-tel-chenar-upay"
+                  className="font-semibold text-[#A36F0D] dark:text-[#E3B341] underline underline-offset-2"
+                >
+                  বিস্তারিত ৫টি পরীক্ষা পড়ুন →
+                </Link>
               </p>
             </div>
             <div className="rounded-2xl border border-border bg-background/60 p-4 space-y-1">

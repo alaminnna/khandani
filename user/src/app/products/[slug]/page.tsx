@@ -5,6 +5,7 @@ import { getActiveProducts, getProductBySlug, getPublicSettings } from '@/lib/ap
 import { ProductDetailClient } from '@/components/ProductDetailClient';
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
+import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
 
 export const revalidate = 60;
 
@@ -89,59 +90,64 @@ export default async function ProductDetailPage({
 
   const productSchema = {
     '@context': 'https://schema.org',
-    '@type': 'Product',
+    '@type': 'ProductGroup',
+    productGroupID: product.sku || product.id,
     name: product.name,
     alternateName: product.name_bn,
     image: normalizedImages,
-    description: product.description_en,
-    sku: product.sku,
+    description: product.description_en || product.description_bn,
     category: product.category,
     brand: { '@type': 'Brand', name: 'Khandani Food' },
-    offers: {
-      '@type': 'AggregateOffer',
-      url: productUrl,
-      priceCurrency: 'BDT',
-      lowPrice: minPrice,
-      highPrice: maxPrice,
-      offerCount: product.variants.length,
-      availability: product.variants.some((v) => v.stock > 0)
-        ? 'https://schema.org/InStock'
-        : 'https://schema.org/OutOfStock',
-      offers: product.variants.map((v) => ({
-        '@type': 'Offer',
+    variesBy: ['https://schema.org/size'],
+    hasVariant: product.variants.map((v) => {
+      const variantWeightKg = estimateVariantWeightKg(v.size);
+      const quoteInside = calculateDeliveryQuote('inside_dhaka', variantWeightKg, v.price_bdt);
+      const vImg = v.image
+        ? v.image.startsWith('http')
+          ? v.image
+          : `${settings.canonical_domain}${v.image.startsWith('/') ? '' : '/'}${v.image}`
+        : normalizedImages[0];
+      return {
+        '@type': 'Product',
         name: `${product.name} — ${v.size}`,
         sku: v.sku,
-        url: productUrl,
-        priceCurrency: 'BDT',
-        price: v.price_bdt,
-        itemCondition: 'https://schema.org/NewCondition',
-        availability:
-          v.stock > 0
-            ? 'https://schema.org/InStock'
-            : 'https://schema.org/OutOfStock',
-        seller: { '@type': 'Organization', name: 'Khandani Food' },
-        shippingDetails: {
-          '@type': 'OfferShippingDetails',
-          shippingRate: {
-            '@type': 'MonetaryAmount',
-            value: settings.delivery_charge_inside_dhaka_bdt,
-            currency: 'BDT',
+        size: v.size,
+        image: vImg,
+        description: product.description_en || product.description_bn,
+        offers: {
+          '@type': 'Offer',
+          url: productUrl,
+          priceCurrency: 'BDT',
+          price: v.price_bdt,
+          itemCondition: 'https://schema.org/NewCondition',
+          availability:
+            v.stock > 0
+              ? 'https://schema.org/InStock'
+              : 'https://schema.org/OutOfStock',
+          seller: { '@type': 'Organization', name: 'Khandani Food' },
+          shippingDetails: {
+            '@type': 'OfferShippingDetails',
+            shippingRate: {
+              '@type': 'MonetaryAmount',
+              value: quoteInside.customer_charge,
+              currency: 'BDT',
+            },
+            shippingDestination: {
+              '@type': 'DefinedRegion',
+              addressCountry: 'BD',
+            },
           },
-          shippingDestination: {
-            '@type': 'DefinedRegion',
-            addressCountry: 'BD',
+          hasMerchantReturnPolicy: {
+            '@type': 'MerchantReturnPolicy',
+            applicableCountry: 'BD',
+            returnPolicyCategory:
+              'https://schema.org/MerchantReturnFiniteReturnWindow',
+            merchantReturnDays: 1,
+            returnMethod: 'https://schema.org/ReturnByMail',
           },
         },
-        hasMerchantReturnPolicy: {
-          '@type': 'MerchantReturnPolicy',
-          applicableCountry: 'BD',
-          returnPolicyCategory:
-            'https://schema.org/MerchantReturnFiniteReturnWindow',
-          merchantReturnDays: 1,
-          returnMethod: 'https://schema.org/ReturnByMail',
-        },
-      })),
-    },
+      };
+    }),
   };
 
   const breadcrumbSchema = {
