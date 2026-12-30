@@ -1,8 +1,10 @@
 import { SEED_CATEGORIES, SEED_HERO_SLIDES, SEED_PRODUCTS, SEED_SETTINGS } from './seed';
 import type { Category, HeroSlide, Product, PublicSettings } from './types';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/+$/, '');
-const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'true') === 'true';
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+).replace(/\/+$/, '');
+const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'false') === 'true';
 
 async function serverFetch<T>(path: string, tags: string[], revalidate = 60): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
