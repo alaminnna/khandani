@@ -66,11 +66,13 @@ export function HeroMorph({
   allSlides = [],
   activeSlide,
   autoplayDelay = 5,
+  startingPriceBdt,
 }: {
   slides: MorphSlideItem[];
   allSlides?: HeroSlide[];
   activeSlide?: HeroSlide;
   autoplayDelay?: number;
+  startingPriceBdt?: number;
 }) {
   const lang = useLangStore((s) => s.lang);
   const isEn = lang === 'en';
@@ -196,6 +198,14 @@ export function HeroMorph({
               {ctaSecondary}
             </Link>
           </div>
+
+          {typeof startingPriceBdt === 'number' && startingPriceBdt > 0 && (
+            <p className="animate-fade-up font-bn text-xs sm:text-[13px] font-medium text-[#5B6056] dark:text-[#C5D1C8]" style={{ animationDelay: '160ms' }}>
+              {isEn
+                ? `Starts from ৳${startingPriceBdt} · 1L / 2L / 5L · Cash on Delivery nationwide`
+                : `৳${String(startingPriceBdt).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])} থেকে শুরু · ১/২/৫ লিটার · সারা দেশে ক্যাশ অন ডেলিভারি`}
+            </p>
+          )}
         </div>
 
         {/* Instant SSR Poster + Transparent WebGL MorphSlider Melt Effect (Zero black flash, touch-swipe enabled) */}

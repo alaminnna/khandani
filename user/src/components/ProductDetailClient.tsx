@@ -523,6 +523,82 @@ export function ProductDetailClient({
         </div>
       </div>
 
+      {/* Compact Pack Price Table (1L / 2L / 5L — real DB variants, click to select) */}
+      {product.variants.length > 0 && (
+        <section className="mt-8 rounded-3xl border border-border bg-card p-5 sm:p-6">
+          <div className="flex items-baseline justify-between gap-2 mb-3">
+            <h2 className="font-bn text-lg sm:text-xl font-bold text-foreground">
+              {isEn ? `${product.name} — Price by Pack Size` : `${product.name_bn} — পরিমাণভেদে দাম`}
+            </h2>
+            <span className="text-[11px] font-bn text-muted-foreground">
+              {isEn ? 'Tap a row to select' : 'নির্বাচন করতে ক্লিক করুন'}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs sm:text-sm font-bn">
+              <thead>
+                <tr className="border-b border-border text-muted-foreground">
+                  <th className="py-2 pr-3 font-semibold">{isEn ? 'Pack' : 'পরিমাণ'}</th>
+                  <th className="py-2 pr-3 font-semibold">{isEn ? 'Price' : 'দাম'}</th>
+                  <th className="py-2 pr-3 font-semibold">{isEn ? 'Per Liter' : 'প্রতি লিটার'}</th>
+                  <th className="py-2 text-right font-semibold">{isEn ? 'Status' : 'অবস্থা'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {product.variants.map((v) => {
+                  const litersMatch = v.size.match(/(\d+(?:\.\d+)?)\s*(?:l|লিটার|ltr)/i);
+                  const liters = litersMatch ? parseFloat(litersMatch[1]) : 0;
+                  const perLiter = liters > 0 ? Math.round(v.price_bdt / liters) : null;
+                  const isSelected = variant?.id === v.id;
+                  const toBn = (s: string | number) =>
+                    String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+                  return (
+                    <tr
+                      key={v.id}
+                      onClick={() => setVariantId(v.id)}
+                      className={cn(
+                        'cursor-pointer border-b border-border/60 last:border-0 transition-colors hover:bg-muted/60',
+                        isSelected && 'bg-[#FBF6EC] dark:bg-[#102C1F]'
+                      )}
+                    >
+                      <td className="py-2.5 pr-3 font-bold text-foreground whitespace-nowrap">
+                        {v.size}
+                      </td>
+                      <td className="py-2.5 pr-3 font-extrabold tabular-nums text-foreground whitespace-nowrap">
+                        {isEn ? formatBdt(v.price_bdt) : toBn(formatBdt(v.price_bdt))}
+                        {v.compare_at_bdt && v.compare_at_bdt > v.price_bdt && (
+                          <span className="ml-1.5 text-[11px] font-normal text-muted-foreground line-through">
+                            {isEn ? formatBdt(v.compare_at_bdt) : toBn(formatBdt(v.compare_at_bdt))}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 tabular-nums text-muted-foreground whitespace-nowrap">
+                        {perLiter !== null
+                          ? isEn
+                            ? `~${formatBdt(perLiter)}/L`
+                            : `~${toBn(formatBdt(perLiter))}/লি.`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        {v.stock > 0 ? (
+                          <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                            {isEn ? 'In Stock' : 'স্টকে আছে'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300">
+                            {isEn ? 'Out of Stock' : 'স্টক শেষ'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Description Section */}
       {(product.description_bn || product.description_en) && (
         <section className="mt-8 rounded-3xl border border-border bg-card p-5 sm:p-7 space-y-3">

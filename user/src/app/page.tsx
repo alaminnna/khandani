@@ -76,6 +76,11 @@ export default async function HomePage() {
     ],
   };
 
+  const allPrices = products.flatMap((p) =>
+    p.variants.length > 0 ? p.variants.map((v) => v.price_bdt) : [p.base_price_bdt]
+  ).filter((n) => n > 0);
+  const startingPriceBdt = allPrices.length > 0 ? Math.min(...allPrices) : undefined;
+
   return (
     <div className="animate-page-enter bg-background">
       <JsonLd data={faqSchema} />
@@ -84,6 +89,7 @@ export default async function HomePage() {
         allSlides={activeSlides}
         activeSlide={mainSlide}
         autoplayDelay={settings.hero_autoplay_sec ?? 5}
+        startingPriceBdt={startingPriceBdt}
       />
       <HomeSectionsClient categories={categories} products={products} />
     </div>
