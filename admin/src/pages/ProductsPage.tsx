@@ -38,6 +38,8 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [revealedProductIds, setRevealedProductIds] = useState<Record<string, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['admin-products'],
@@ -62,13 +64,28 @@ export default function ProductsPage() {
   });
 
   const toggleArchiveMut = useMutation({
-    mutationFn: (p: Product) =>
-      adminApi.updateProduct(p.id, {
-        status: p.status === 'Active' ? 'Archived' : 'Active',
-      }),
-    onSuccess: (p) => {
-      toast.success(p.status === 'Active' ? 'Product archived' : 'Product restored');
+    mutationFn: ({ id, nextStatus }: { id: string; nextStatus: 'Active' | 'Archived' }) =>
+      adminApi.updateProduct(id, { status: nextStatus }),
+    onSuccess: (_res, vars) => {
+      toast.success(vars.nextStatus === 'Archived' ? 'Product archived' : 'Product restored');
       qc.invalidateQueries({ queryKey: ['admin-products'] });
+    },
+  });
+
+  const deleteProductMut = useMutation({
+    mutationFn: (id: string) => adminApi.deleteProduct(id),
+    onSuccess: () => {
+      toast.success('Product permanently deleted');
+      setDeleteTarget(null);
+      setDeleteConfirmName('');
+      qc.invalidateQueries({ queryKey: ['admin-products'] });
+    },
+    onError: (err) => {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Could not delete product. Archive it instead if it has order history.'
+      );
     },
   });
 
@@ -202,7 +219,12 @@ export default function ProductsPage() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => toggleArchiveMut.mutate(p)}
+                            onClick={() =>
+                              toggleArchiveMut.mutate({
+                                id: p.id,
+                                nextStatus: p.status === 'Active' ? 'Archived' : 'Active',
+                              })
+                            }
                             title={p.status === 'Active' ? 'Archive' : 'Restore'}
                           >
                             {p.status === 'Active' ? (
@@ -210,6 +232,17 @@ export default function ProductsPage() {
                             ) : (
                               <RotateCcw className="h-3.5 w-3.5" />
                             )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setDeleteTarget(p);
+                              setDeleteConfirmName('');
+                            }}
+                            title="Delete permanently (owner only)"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-500" />
                           </Button>
                         </div>
                       </td>
@@ -403,6 +436,57 @@ export default function ProductsPage() {
               </Button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {deleteTarget && (
+        <Modal
+          open
+          onClose={() => {
+            setDeleteTarget(null);
+            setDeleteConfirmName('');
+          }}
+          title="Permanently Delete Product"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              This permanently removes <strong className="text-foreground">{deleteTarget.name}</strong> and its
+              variants. Products with order history cannot be deleted (archive them instead).
+            </p>
+            <div className="space-y-1.5">
+              <Label>Type &ldquo;{deleteTarget.name}&rdquo; to confirm</Label>
+              <Input
+                value={deleteConfirmName}
+                onChange={(e) => setDeleteConfirmName(e.target.value)}
+                placeholder={deleteTarget.name}
+                autoFocus
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmName('');
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={
+                  deleteConfirmName.trim() !== deleteTarget.name.trim() ||
+                  deleteProductMut.isPending
+                }
+                onClick={() => deleteProductMut.mutate(deleteTarget.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deleteProductMut.isPending ? 'Deleting...' : 'Delete Permanently'}
+              </Button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

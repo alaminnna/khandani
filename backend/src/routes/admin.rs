@@ -612,8 +612,31 @@ pub async fn delete_product(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+
+    let order_ref_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM order_items oi \
+         JOIN product_variants pv ON pv.id = oi.variant_id \
+         WHERE pv.product_id = ?",
+    )
+    .bind(&id)
+    .fetch_one(pool)
+    .await
+    .map_err(db_err)?;
+
+    if order_ref_count.0 > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": {
+                    "code": "HAS_ORDER_HISTORY",
+                    "message": "This product has order history and cannot be permanently deleted. Archive it instead."
+                }
+            })),
+        ));
+    }
+
     let _ = sqlx::query("DELETE FROM product_variants WHERE product_id = ?").bind(&id).execute(pool).await;
     sqlx::query("DELETE FROM products WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
     write_audit(pool, &claims, "delete", &format!("products/{id}"), json!({})).await;
