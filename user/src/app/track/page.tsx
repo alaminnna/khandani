@@ -1,16 +1,21 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  CheckCircle2,
+  Check,
+  ClipboardPaste,
   Copy,
   ExternalLink,
   Loader2,
   MessageCircle,
   Package,
   Phone,
+  Printer,
+  RotateCcw,
   Search,
+  ShieldCheck,
   Truck,
   XCircle,
 } from 'lucide-react';
@@ -62,13 +67,15 @@ interface TrackedOrder {
 }
 
 const STEPS = [
-  { key: 'pending', bn: 'অর্ডার পেয়েছি', en: 'Order Received' },
-  { key: 'confirmed', bn: 'নিশ্চিত করা হয়েছে', en: 'Confirmed' },
-  { key: 'shipped', bn: 'কুরিয়ারে দেওয়া হয়েছে', en: 'Handed to Courier' },
+  { key: 'pending', bn: 'অর্ডার পেয়েছি', en: 'Received' },
+  { key: 'confirmed', bn: 'নিশ্চিত', en: 'Confirmed' },
+  { key: 'shipped', bn: 'কুরিয়ারে দেওয়া', en: 'Dispatched' },
+  { key: 'in_transit', bn: 'পথে আছে', en: 'On the way' },
   { key: 'delivered', bn: 'ডেলিভারি হয়েছে', en: 'Delivered' },
 ];
 
 function getStepIndex(status: string): number {
+  if (status === 'shipped') return 2;
   const idx = STEPS.findIndex((s) => s.key === status);
   return idx === -1 ? 0 : idx;
 }
@@ -81,23 +88,51 @@ function getCourierTrackUrl(courier: string | null, code: string | null): string
   return null;
 }
 
+function getVariantThumb(size: string): string {
+  const s = (size || '').toLowerCase();
+  if (s.includes('5l')) return '/images/oil-5l.webp';
+  if (s.includes('2l')) return '/images/oil-2l.webp';
+  return '/images/oil-1l.webp';
+}
+
 function formatDate(iso: string, isEn: boolean): string {
   try {
-    const d = new Date(iso);
-    const out = d.toLocaleDateString(isEn ? 'en-GB' : 'bn-BD', {
+    return new Date(iso).toLocaleDateString(isEn ? 'en-GB' : 'bn-BD', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
     });
-    return out;
   } catch {
     return iso;
   }
 }
 
+function SwooshWord({ children }: { children: string }) {
+  return (
+    <span className="kf-hero-accent relative inline-block whitespace-nowrap">
+      {children}
+      <svg
+        viewBox="0 0 120 14"
+        aria-hidden="true"
+        className="absolute -bottom-1 left-0 w-full h-3"
+        fill="none"
+      >
+        <path
+          d="M3 10 Q 60 1 117 9"
+          stroke="#D9A441"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function TrackInner() {
   const sp = useSearchParams();
   const isEn = useLangStore((s) => s.lang) === 'en';
+  const inputWrapRef = useRef<HTMLDivElement>(null);
+
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [orders, setOrders] = useState<TrackedOrder[]>([]);
@@ -134,7 +169,7 @@ function TrackInner() {
       try {
         localStorage.setItem(LAST_TRACK_KEY, q);
       } catch {
-        // ignore storage errors
+        // ignore
       }
     } catch (e) {
       setOrders([]);
@@ -166,10 +201,17 @@ function TrackInner() {
     }
   }, []);
 
-  const active = orders.find((o) => o.order_number === selectedNo) || orders[0] || null;
-  const isNegative = active && (active.status === 'cancelled' || active.status === 'returned');
-  const activeIdx = active ? getStepIndex(active.status) : 0;
-  const courierUrl = active ? getCourierTrackUrl(active.courier, active.tracking_code) : null;
+  const handlePaste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text?.trim()) {
+        setQuery(text.trim());
+        toast.success(isEn ? 'Pasted' : 'পেস্ট হয়েছে');
+      }
+    } catch {
+      toast.error(isEn ? 'Could not access clipboard' : 'ক্লিপবোর্ড থেকে পড়া যায়নি');
+    }
+  };
 
   const copyText = (text: string, label: string) => {
     navigator.clipboard?.writeText(text).then(
@@ -178,24 +220,59 @@ function TrackInner() {
     );
   };
 
-  return (
-    <div className="mx-auto max-w-xl px-4 py-10 sm:py-14 space-y-6">
-      {/* One Big Centered Track Card */}
-      <div className="rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-6 sm:p-8 shadow-sm space-y-5">
-        <div className="text-center space-y-1.5">
-          <div className="mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3ECDD] text-[#0B2E1F]">
-            <Package className="h-6 w-6" />
-          </div>
-          <h1 className="font-bn text-2xl sm:text-3xl font-bold text-[#0B2E1F]">
-            {isEn ? 'Where is your order?' : 'আপনার অর্ডার কোথায়?'}
-          </h1>
-          <p className="font-bn text-sm text-[#5B6056]">
-            {isEn
-              ? 'Enter your order number or mobile number'
-              : 'অর্ডার নম্বর অথবা মোবাইল নম্বর দিন'}
-          </p>
-        </div>
+  const active = orders.find((o) => o.order_number === selectedNo) || orders[0] || null;
+  const isNegative = active && (active.status === 'cancelled' || active.status === 'returned');
+  const activeIdx = active ? getStepIndex(active.status) : 0;
+  const courierUrl = active ? getCourierTrackUrl(active.courier, active.tracking_code) : null;
 
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:py-14 space-y-6">
+      {/* Hero Strip — Twisted Handwritten Typography + Gold Accent Swoosh */}
+      <div className="text-center space-y-3 no-print">
+        <p
+          className="kf-hero-eyebrow inline-block text-base sm:text-xl leading-none"
+          style={{
+            fontFamily: isEn
+              ? '"Palm Coffee", cursive'
+              : '"TB Mainak Hatekhori", var(--font-hind-siliguri), cursive',
+          }}
+        >
+          {isEn ? 'Order Tracking' : 'অর্ডার ট্র্যাক'}
+        </p>
+
+        <h1
+          className="kf-hero-title leading-[1.3] mx-auto"
+          style={{
+            fontFamily: isEn
+              ? 'var(--font-baloo-da-2), sans-serif'
+              : '"Kobiguru", var(--font-hind-siliguri), serif',
+            fontSize: 'clamp(2.1rem, 5.2vw, 3.3rem)',
+            fontWeight: isEn ? 700 : 400,
+          }}
+        >
+          {isEn ? (
+            <>
+              Where is your <SwooshWord>order?</SwooshWord>
+            </>
+          ) : (
+            <>
+              আপনার অর্ডার <SwooshWord>কোথায়?</SwooshWord>
+            </>
+          )}
+        </h1>
+
+        <p className="font-bn text-sm sm:text-base text-[#5B6056]">
+          {isEn
+            ? 'Enter your order number (KF-...) or mobile number (01...)'
+            : 'অর্ডার নম্বর (KF-...) অথবা মোবাইল নম্বর (01...) দিয়ে এখনই অবস্থা জানুন'}
+        </p>
+      </div>
+
+      {/* Centered Single-Box Track Card */}
+      <div
+        ref={inputWrapRef}
+        className="no-print mx-auto max-w-xl rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 sm:p-6 shadow-sm space-y-4"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -203,22 +280,38 @@ function TrackInner() {
           }}
           className="space-y-3"
         >
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              isEn
-                ? 'e.g. KF-2026-XXXXXX or 01XXXXXXXXX'
-                : 'যেমন: KF-2026-XXXXXX অথবা 01XXXXXXXXX'
-            }
-            aria-label={isEn ? 'Order or mobile number' : 'অর্ডার বা মোবাইল নম্বর'}
-            required
-            className="h-[54px] w-full rounded-2xl border-2 border-[#D9CFBE] bg-[#FBF6EC] px-4 text-center text-base font-mono text-[#0B2E1F] placeholder:font-bn placeholder:text-[#6B6F65] focus:border-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#0B2E1F]/20"
-          />
+          <div className="relative">
+            <input
+              value={query}
+              onFocus={() =>
+                setTimeout(() => {
+                  inputWrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 120)
+              }
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'KF-2026-XXXXXX or 01XXXXXXXXX'
+                  : 'KF-2026-XXXXXX অথবা 01XXXXXXXXX'
+              }
+              aria-label={isEn ? 'Order or mobile number' : 'অর্ডার বা মোবাইল নম্বর'}
+              required
+              className="h-[54px] w-full rounded-xl border-2 border-[#D9CFBE] bg-[#FBF6EC] pl-4 pr-20 text-base font-mono text-[#0B2E1F] placeholder:font-bn placeholder:text-[#6B6F65] focus:border-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#0B2E1F]/20"
+            />
+            <button
+              type="button"
+              onClick={handlePaste}
+              className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-9 items-center gap-1 rounded-lg border border-[#E6DAC6] bg-[#F3ECDD] px-2.5 text-xs font-bn font-semibold text-[#0B2E1F] hover:bg-[#EAE0CA]"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              {isEn ? 'Paste' : 'পেস্ট'}
+            </button>
+          </div>
+
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0B2E1F] font-bn text-base font-bold text-[#FBF6EC] hover:bg-[#143d2c] active:scale-[0.98] transition-all disabled:opacity-60"
+            className="inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B2E1F] font-bn text-base font-bold text-[#FBF6EC] hover:bg-[#143d2c] active:scale-[0.98] transition-all disabled:opacity-60"
           >
             {loading ? (
               <Loader2 className="h-5 w-5 animate-spin text-[#E3B341]" />
@@ -227,19 +320,52 @@ function TrackInner() {
             )}
             {loading
               ? isEn ? 'Checking…' : 'খুঁজছি…'
-              : isEn ? 'Track Order' : 'অর্ডার দেখুন'}
+              : isEn ? 'Track Order' : 'ট্র্যাক করুন'}
           </button>
         </form>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bn text-[#5B6056]">
+          <span>
+            {isEn ? 'Example: KF-2026-1001 or 01896315082' : 'উদাহরণ: KF-2026-1001 বা 01896315082'}
+          </span>
+          <a
+            href={`tel:${SUPPORT_PHONE}`}
+            className="inline-flex items-center gap-1 font-semibold text-[#0B2E1F] hover:underline"
+          >
+            <Phone className="h-3.5 w-3.5" />
+            {isEn ? 'Need help?' : 'সাহায্য দরকার?'}
+          </a>
+        </div>
       </div>
 
-      {/* Friendly Not Found Error + Call / WhatsApp Help */}
-      {err && (
-        <div className="animate-fade-up rounded-2xl border border-red-200 bg-red-50 p-5 text-center space-y-3">
+      {/* Loading Skeleton */}
+      {loading && (
+        <div className="mx-auto max-w-2xl rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-6 space-y-4 animate-pulse">
+          <div className="flex justify-between">
+            <div className="h-6 w-36 rounded-lg bg-[#EAE0CA]" />
+            <div className="h-6 w-24 rounded-full bg-[#EAE0CA]" />
+          </div>
+          <div className="h-16 w-full rounded-xl bg-[#F3ECDD]" />
+          <div className="h-20 w-full rounded-xl bg-[#F3ECDD]" />
+        </div>
+      )}
+
+      {/* Friendly Error Card + Retry + Call / WhatsApp */}
+      {!loading && err && (
+        <div className="animate-fade-up mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-5 text-center space-y-3">
           <p className="font-bn text-sm font-semibold text-red-900">{err}</p>
           <div className="flex flex-wrap justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => runSearch(query)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#0B2E1F]/25 bg-white px-4 text-xs font-bn font-bold text-[#0B2E1F]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {isEn ? 'Retry' : 'আবার চেষ্টা করুন'}
+            </button>
             <a
               href={`tel:${SUPPORT_PHONE}`}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0B2E1F] px-4 text-xs font-bn font-bold text-[#FBF6EC]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0B2E1F] px-4 text-xs font-bn font-bold text-[#FBF6EC]"
             >
               <Phone className="h-3.5 w-3.5 text-[#E3B341]" />
               {isEn ? 'Call Us' : 'কল করুন'}
@@ -248,7 +374,7 @@ function TrackInner() {
               href={WHATSAPP_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#0B2E1F]/25 bg-white px-4 text-xs font-bn font-bold text-[#0B2E1F]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#0B2E1F]/25 bg-white px-4 text-xs font-bn font-bold text-[#0B2E1F]"
             >
               <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
               WhatsApp
@@ -257,15 +383,15 @@ function TrackInner() {
         </div>
       )}
 
-      {/* Multiple Orders Picker (when mobile has >1 order) */}
-      {orders.length > 1 && (
-        <div className="space-y-2">
+      {/* Multiple Orders Picker */}
+      {!loading && orders.length > 1 && (
+        <div className="no-print mx-auto max-w-2xl space-y-2">
           <p className="font-bn text-xs font-bold text-[#5B6056]">
             {isEn
-              ? `${orders.length} orders found — tap one to view:`
+              ? `${orders.length} orders found — pick one:`
               : `এই নম্বরে ${toBn(orders.length)}টি অর্ডার পাওয়া গেছে — একটি বাছুন:`}
           </p>
-          <div className="grid gap-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             {orders.map((o) => {
               const selected = o.order_number === active?.order_number;
               return (
@@ -297,21 +423,21 @@ function TrackInner() {
         </div>
       )}
 
-      {/* Active Order Result Card + Beautiful Status Timeline */}
-      {active && (
-        <div className="animate-fade-up rounded-3xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 sm:p-6 shadow-sm space-y-6">
-          {/* Header Row */}
+      {/* Result Card — Responsive 5-Step Timeline (vertical phone / horizontal PC) */}
+      {!loading && active && (
+        <div className="print-receipt-only animate-fade-up mx-auto max-w-2xl rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 sm:p-7 shadow-sm space-y-6">
+          {/* Header */}
           <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#E6DAC6]">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-lg font-bold text-[#0B2E1F]">
+                <span className="font-mono text-lg sm:text-xl font-bold text-[#0B2E1F]">
                   {active.order_number}
                 </span>
                 <button
                   type="button"
                   onClick={() => copyText(active.order_number, isEn ? 'Order number' : 'অর্ডার নম্বর')}
                   aria-label="Copy order number"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#F3ECDD] text-[#0B2E1F] hover:bg-[#EAE0CA]"
+                  className="no-print inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#F3ECDD] text-[#0B2E1F] hover:bg-[#EAE0CA]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </button>
@@ -322,27 +448,37 @@ function TrackInner() {
               </p>
             </div>
 
-            <span
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-bn font-bold',
-                isNegative
-                  ? 'bg-red-50 text-red-700 border border-red-200'
-                  : active.status === 'delivered'
-                  ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-                  : 'bg-[#0B2E1F] text-[#E3B341]'
-              )}
-            >
-              {isNegative
-                ? active.status === 'cancelled'
-                  ? isEn ? 'Cancelled' : 'বাতিল হয়েছে'
-                  : isEn ? 'Returned' : 'রিটার্ন হয়েছে'
-                : isEn
-                ? STEPS[activeIdx]?.en
-                : STEPS[activeIdx]?.bn}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-bn font-bold',
+                  isNegative
+                    ? 'bg-red-50 text-red-700 border border-red-200'
+                    : active.status === 'delivered'
+                    ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                    : 'bg-[#0B2E1F] text-[#E3B341]'
+                )}
+              >
+                {isNegative
+                  ? active.status === 'cancelled'
+                    ? isEn ? 'Cancelled' : 'বাতিল হয়েছে'
+                    : isEn ? 'Returned' : 'রিটার্ন হয়েছে'
+                  : isEn
+                  ? STEPS[activeIdx]?.en
+                  : STEPS[activeIdx]?.bn}
+              </span>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="no-print inline-flex h-8 items-center gap-1 rounded-lg border border-[#E6DAC6] bg-[#FBF6EC] px-2.5 text-xs font-bn font-semibold text-[#0B2E1F] hover:bg-[#F3ECDD]"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                {isEn ? 'Print' : 'প্রিন্ট'}
+              </button>
+            </div>
           </div>
 
-          {/* Cancelled / Returned Clear State */}
+          {/* Status Timeline */}
           {isNegative ? (
             <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-900 font-bn">
               <XCircle className="h-6 w-6 shrink-0 text-red-600" />
@@ -353,33 +489,39 @@ function TrackInner() {
                     : isEn ? 'This order was returned.' : 'এই অর্ডারটি রিটার্ন হয়েছে।'}
                 </p>
                 <p className="text-xs opacity-90">
-                  {isEn ? 'Call us if you have any questions.' : 'কোনো প্রশ্ন থাকলে আমাদের কল করুন।'}
+                  {isEn
+                    ? 'Need help? Call us 9 AM–9 PM at +880 18 9631 5082.'
+                    : 'কোনো প্রশ্ন থাকলে সকাল ৯টা–রাত ৯টার মধ্যে কল করুন।'}
                 </p>
               </div>
             </div>
           ) : (
-            /* Animated 4-Step Progress Timeline */
-            <ol className="space-y-4">
+            <ol className="flex flex-col gap-3.5 sm:grid sm:grid-cols-5 sm:gap-2">
               {STEPS.map((step, idx) => {
                 const done = idx < activeIdx || active.status === 'delivered';
                 const current = idx === activeIdx && active.status !== 'delivered';
                 return (
-                  <li key={step.key} className="flex items-center gap-3.5">
+                  <li
+                    key={step.key}
+                    className="flex items-center gap-3 sm:flex-col sm:text-center sm:gap-2"
+                  >
                     <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
                       {current && (
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500/35" />
                       )}
                       {done ? (
-                        <CheckCircle2 className="relative h-6 w-6 text-emerald-600" />
+                        <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-[#D9A441] text-[#0B2E1F]">
+                          <Check className="h-4 w-4 stroke-[3]" />
+                        </span>
                       ) : current ? (
-                        <span className="relative h-4 w-4 rounded-full bg-emerald-600 ring-4 ring-emerald-500/20" />
+                        <span className="relative h-5 w-5 rounded-full bg-emerald-600 ring-4 ring-emerald-500/20" />
                       ) : (
-                        <span className="relative h-3.5 w-3.5 rounded-full bg-[#D1CBC0]" />
+                        <span className="relative h-4 w-4 rounded-full bg-[#D1CBC0]" />
                       )}
                     </div>
                     <span
                       className={cn(
-                        'font-bn text-sm sm:text-base',
+                        'font-bn text-xs sm:text-[11px] leading-snug',
                         done || current ? 'font-bold text-[#0B2E1F]' : 'text-[#6B6F65]'
                       )}
                     >
@@ -391,7 +533,7 @@ function TrackInner() {
             </ol>
           )}
 
-          {/* Courier Tracking Box (when booked) */}
+          {/* Courier Tracking Box */}
           {active.tracking_code && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E6DAC6] bg-[#F3ECDD] p-3.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -405,7 +547,7 @@ function TrackInner() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="no-print flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => copyText(active.tracking_code!, isEn ? 'Tracking code' : 'ট্র্যাকিং কোড')}
@@ -427,16 +569,28 @@ function TrackInner() {
             </div>
           )}
 
-          {/* Items & Summary */}
+          {/* Items with Thumbnail + Order Summary */}
           <div className="space-y-3 pt-4 border-t border-[#E6DAC6] font-bn text-sm">
             {active.items.length > 0 && (
-              <ul className="space-y-1.5">
+              <ul className="space-y-2.5">
                 {active.items.map((it, idx) => (
-                  <li key={idx} className="flex items-center justify-between gap-2 text-[#0B2E1F]">
-                    <span>
-                      {it.product_name} ({it.size} × {isEn ? it.qty : toBn(it.qty)})
-                    </span>
-                    <span className="font-semibold tabular-nums">
+                  <li key={idx} className="flex items-center justify-between gap-3 text-[#0B2E1F]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={getVariantThumb(it.size)}
+                        alt={it.product_name}
+                        width={44}
+                        height={44}
+                        className="h-11 w-11 shrink-0 rounded-xl border border-[#E6DAC6] bg-[#F7F0DD] object-contain p-0.5"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold truncate">{it.product_name}</p>
+                        <p className="text-xs text-[#5B6056]">
+                          {it.size} × {isEn ? it.qty : toBn(it.qty)}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-bold tabular-nums">
                       {fmtMoney(it.unit_price_bdt * it.qty, isEn)}
                     </span>
                   </li>
@@ -444,25 +598,62 @@ function TrackInner() {
               </ul>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6DAC6] text-xs text-[#5B6056]">
-              <span>
-                {isEn ? active.zone_label_en || active.area : active.zone_label_bn || active.area}
-                {active.eta_bn || active.eta_en
-                  ? ` · ${isEn ? active.eta_en : active.eta_bn}`
-                  : ''}
-              </span>
-              <span className="tabular-nums">
-                {isEn ? 'Delivery:' : 'ডেলিভারি:'} {fmtMoney(active.delivery_charge, isEn)}
-              </span>
+            <div className="space-y-1.5 pt-3 border-t border-[#E6DAC6] text-xs text-[#5B6056]">
+              <div className="flex justify-between">
+                <span>{isEn ? 'Subtotal' : 'সাবটোটাল'}</span>
+                <span className="tabular-nums font-semibold text-[#0B2E1F]">
+                  {fmtMoney(active.subtotal ?? active.total - active.delivery_charge, isEn)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>
+                  {isEn ? 'Delivery' : 'ডেলিভারি'} (
+                  {isEn ? active.zone_label_en || active.area : active.zone_label_bn || active.area}
+                  )
+                </span>
+                <span className="tabular-nums font-semibold text-[#0B2E1F]">
+                  {fmtMoney(active.delivery_charge, isEn)}
+                </span>
+              </div>
+              {(active.eta_bn || active.eta_en) && (
+                <div className="flex justify-between">
+                  <span>{isEn ? 'Estimated delivery' : 'আনুমানিক সময়'}</span>
+                  <span className="font-semibold text-[#0B2E1F]">
+                    {isEn ? active.eta_en : active.eta_bn}
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="flex items-center justify-between text-base font-bold text-[#0B2E1F]">
+            <div className="flex items-center justify-between pt-2 border-t border-[#E6DAC6] text-base font-bold text-[#0B2E1F]">
               <span>{isEn ? 'Total (COD)' : 'মোট (ক্যাশ অন ডেলিভারি)'}</span>
               <span className="tabular-nums">{fmtMoney(active.total, isEn)}</span>
             </div>
           </div>
         </div>
       )}
+
+      {/* Trust Row */}
+      <div className="no-print mx-auto max-w-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center font-bn text-xs text-[#5B6056]">
+        <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] px-3 py-2.5">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span>{isEn ? 'Cash on Delivery' : 'ক্যাশ অন ডেলিভারি'}</span>
+        </div>
+        <a
+          href={`tel:${SUPPORT_PHONE}`}
+          className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] px-3 py-2.5 hover:bg-[#F3ECDD]"
+        >
+          <Phone className="h-4 w-4 text-[#0B2E1F] shrink-0" />
+          <span>{isEn ? 'Support: 9 AM–9 PM' : 'সাপোর্ট: সকাল ৯–রাত ৯'}</span>
+        </a>
+        <Link
+          href="/delivery-return"
+          className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E6DAC6] bg-[#FFFDFA] px-3 py-2.5 hover:bg-[#F3ECDD]"
+        >
+          <Package className="h-4 w-4 text-[#A36F0D] shrink-0" />
+          <span>{isEn ? 'Return Policy' : 'রিটার্ন নীতি'}</span>
+        </Link>
+      </div>
     </div>
   );
 }
