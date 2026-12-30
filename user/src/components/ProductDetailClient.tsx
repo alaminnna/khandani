@@ -462,7 +462,7 @@ export function ProductDetailClient({
           <div className="hidden md:flex gap-3">
             <Link
               href={orderHref}
-              prefetch
+              prefetch={false}
               className="inline-flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#0B2E1F] font-bn text-base font-semibold text-[#FBF6EC] shadow-sm hover:bg-[#143d2c] active:scale-[0.98] transition-colors whitespace-nowrap px-3"
             >
               <span>
@@ -577,7 +577,7 @@ export function ProductDetailClient({
           </button>
           <Link
             href={orderHref}
-            prefetch
+            prefetch={false}
             className="inline-flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0B2E1F] px-3 font-bn text-sm font-semibold text-[#FBF6EC] shadow-sm active:scale-[0.97] whitespace-nowrap"
           >
             <span>{isEn ? 'Order Now' : 'অর্ডার করুন'}</span>

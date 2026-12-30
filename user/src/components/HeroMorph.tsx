@@ -182,7 +182,7 @@ export function HeroMorph({
           >
             <Link
               href={currentCms?.button_link || '/products/khandani-mustard-oil'}
-              prefetch
+              prefetch={false}
               className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#0B2E1F] px-6 py-2.5 text-sm sm:text-base font-bn font-semibold text-[#FBF6EC] shadow-sm hover:bg-[#143d2c] active:scale-[0.98] transition-colors whitespace-nowrap"
             >
               {ctaPrimary}
@@ -190,7 +190,7 @@ export function HeroMorph({
             </Link>
             <Link
               href={currentCms?.secondary_button_link || '/track'}
-              prefetch
+              prefetch={false}
               className="kf-hero-secondary inline-flex min-h-[48px] items-center rounded-xl px-5 py-2.5 text-sm font-bn font-semibold active:scale-[0.98] transition-colors whitespace-nowrap"
             >
               {ctaSecondary}

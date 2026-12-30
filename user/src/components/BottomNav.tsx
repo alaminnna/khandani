@@ -86,7 +86,7 @@ export function BottomNav({
             <Link
               key={href}
               href={href}
-              prefetch
+              prefetch={false}
               className={cn(
                 'relative flex min-h-[58px] flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bn font-semibold transition-colors active:scale-95',
                 active ? 'text-gold-700' : 'text-muted-foreground hover:text-foreground'

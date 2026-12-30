@@ -65,7 +65,7 @@ function SectionHeading({
       {linkHref && linkLabel && (
         <Link
           href={linkHref}
-          prefetch
+          prefetch={false}
           className="text-xs sm:text-sm font-bn font-semibold text-[#0B2E1F] border-b border-[#D9A441] pb-0.5 hover:text-[#A36F0D] transition-colors whitespace-nowrap"
         >
           {linkLabel}
@@ -106,7 +106,7 @@ export function HomeSectionsClient({
               <Reveal key={cat.id} delay={idx * 40}>
                 <Link
                   href={`/category/${cat.slug}`}
-                  prefetch
+                  prefetch={false}
                   className="group block h-full rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-3 transition-colors hover:border-[#D9A441] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441]"
                 >
                   <div className="relative mb-2.5 aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#F3ECDD] flex items-center justify-center">

@@ -27,7 +27,7 @@ export function ProductCard({ product }: { product: Product }) {
     <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card transition-all duration-200 hover:border-gold-300 hover:shadow-md">
       <Link
         href={`/products/${product.slug}`}
-        prefetch
+        prefetch={false}
         className="relative aspect-square w-full overflow-hidden bg-[#F7F0DD] block"
       >
         <Image
@@ -51,7 +51,7 @@ export function ProductCard({ product }: { product: Product }) {
         >
           {product.category}
         </Link>
-        <Link href={`/products/${product.slug}`} prefetch className="mt-0.5">
+        <Link href={`/products/${product.slug}`} prefetch={false} className="mt-0.5">
           <h3 className="font-bn text-[14px] sm:text-[15px] font-bold leading-snug line-clamp-1 group-hover:text-gold-700 transition-colors">
             {isEn ? product.name : product.name_bn}
           </h3>
@@ -74,7 +74,7 @@ export function ProductCard({ product }: { product: Product }) {
         <div className="mt-auto pt-2.5 flex items-center gap-1.5">
           <Link
             href={`/order?product=${encodeURIComponent(product.slug)}&variant=${encodeURIComponent(v?.id || '')}`}
-            prefetch
+            prefetch={false}
             className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[#0B2E1F] px-2 py-2 text-[11px] sm:text-xs font-bn font-semibold text-[#FBF6EC] whitespace-nowrap hover:bg-[#143d2c] active:scale-[0.98] transition-colors"
           >
             <span>{isEn ? 'Order Now' : 'অর্ডার করুন'}</span>

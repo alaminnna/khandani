@@ -145,7 +145,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { data: counts } = useQuery({
     queryKey: ['order-counts'],
     queryFn: adminApi.getOrderCounts,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
 
   const { data: inventory } = useQuery({

@@ -76,7 +76,7 @@ export function SiteHeader({
           scrolled ? 'h-14' : 'h-16'
         )}
       >
-        <Link href="/" prefetch className="flex items-center gap-2 shrink-0 min-w-0">
+        <Link href="/" prefetch={false} className="flex items-center gap-2 shrink-0 min-w-0">
           <Image
             src={settings.logo}
             alt={settings.site_name}
@@ -97,23 +97,23 @@ export function SiteHeader({
 
         {/* PC Nav */}
         <nav className="hidden lg:flex items-center gap-1 text-sm font-bn font-medium" aria-label="Main">
-          <Link href="/" prefetch className="rounded-lg px-3 py-2 hover:bg-muted">
+          <Link href="/" prefetch={false} className="rounded-lg px-3 py-2 hover:bg-muted">
             {lang === 'en' ? 'Home' : 'হোম'}
           </Link>
-          <Link href="/products" prefetch className="rounded-lg px-3 py-2 hover:bg-muted">
+          <Link href="/products" prefetch={false} className="rounded-lg px-3 py-2 hover:bg-muted">
             {lang === 'en' ? 'Shop' : 'সব পণ্য'}
           </Link>
           {categories.slice(0, 3).map((c) => (
             <Link
               key={c.id}
               href={`/category/${c.slug}`}
-              prefetch
+              prefetch={false}
               className="rounded-lg px-3 py-2 hover:bg-muted"
             >
               {lang === 'en' ? c.name : c.name_bn}
             </Link>
           ))}
-          <Link href="/track" prefetch className="rounded-lg px-3 py-2 hover:bg-muted">
+          <Link href="/track" prefetch={false} className="rounded-lg px-3 py-2 hover:bg-muted">
             {lang === 'en' ? 'Track' : 'অর্ডার ট্র্যাক'}
           </Link>
         </nav>
@@ -159,7 +159,7 @@ export function SiteHeader({
           {/* Cart Button (visible on BOTH mobile & desktop) */}
           <Link
             href="/cart"
-            prefetch
+            prefetch={false}
             aria-label={`Cart (${count})`}
             className="relative inline-flex h-10 items-center gap-1.5 rounded-full bg-[#0B2E1F] px-3 text-sm font-semibold text-[#FBF6EC] hover:bg-[#143d2c] active:scale-95 transition-transform"
           >

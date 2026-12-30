@@ -122,8 +122,9 @@ export default function ServersPage() {
   useEffect(() => {
     if (!autoPing) return;
     const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void pingAll();
-    }, 15_000);
+    }, 60_000);
     return () => clearInterval(id);
   }, [autoPing, pingAll]);
 
