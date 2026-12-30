@@ -67,7 +67,7 @@ export default function ProductsPage() {
         status: p.status === 'Active' ? 'Archived' : 'Active',
       }),
     onSuccess: (p) => {
-      toast.success(p.status === 'Archived' ? 'Product archived' : 'Product restored');
+      toast.success(p.status === 'Active' ? 'Product archived' : 'Product restored');
       qc.invalidateQueries({ queryKey: ['admin-products'] });
     },
   });

@@ -384,11 +384,7 @@ export default function CouponsPage() {
                                   size="icon"
                                   className="h-8 w-8"
                                   title={isEn ? 'Delete' : 'মুছুন'}
-                                  onClick={() => {
-                                    if (confirm(isEn ? `Delete coupon ${c.code}?` : `${c.code} কুপনটি মুছে ফেলবেন?`)) {
-                                      deleteMut.mutate(c.id);
-                                    }
-                                  }}
+                                  onClick={() => deleteMut.mutate(c.id)}
                                 >
                                   <Trash2 className="h-4 w-4 text-destructive" />
                                 </Button>
@@ -454,11 +450,7 @@ export default function CouponsPage() {
                           variant="outline"
                           size="sm"
                           className="rounded-xl text-destructive"
-                          onClick={() => {
-                            if (confirm(isEn ? `Delete ${c.code}?` : `${c.code} মুছবেন?`)) {
-                              deleteMut.mutate(c.id);
-                            }
-                          }}
+                          onClick={() => deleteMut.mutate(c.id)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>

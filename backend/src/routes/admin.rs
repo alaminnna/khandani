@@ -343,12 +343,127 @@ pub async fn list_products(
     Ok(Json(json!(items)))
 }
 
+#[derive(Deserialize, Clone)]
+pub struct VariantInput {
+    pub id: Option<String>,
+    pub size: String,
+    pub price_bdt: i32,
+    pub compare_at_bdt: Option<i32>,
+    pub stock: Option<i32>,
+    pub sku: Option<String>,
+    pub weight_kg: Option<f64>,
+    pub image: Option<String>,
+}
+
+async fn sync_product_variants(
+    pool: &sqlx::MySqlPool,
+    product_id: &str,
+    product_sku: &str,
+    variants: &[VariantInput],
+) -> Result<Vec<Value>, (StatusCode, Json<Value>)> {
+    let mut keep_ids: Vec<String> = Vec::new();
+    let mut saved: Vec<Value> = Vec::new();
+
+    for (idx, v) in variants.iter().enumerate() {
+        let size = v.size.trim().to_string();
+        if size.is_empty() {
+            continue;
+        }
+        let raw_id = v.id.clone().unwrap_or_default();
+        let vid = if raw_id.is_empty() || raw_id.starts_with("tmp-") {
+            format!("var-{}", &Uuid::new_v4().to_string()[..8])
+        } else {
+            raw_id
+        };
+        let sku = v
+            .sku
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("{}-{}", product_sku, idx + 1));
+        let stock = v.stock.unwrap_or(0);
+        let weight_kg = v.weight_kg.unwrap_or(1.0);
+
+        sqlx::query(
+            "INSERT INTO product_variants (id, product_id, size, price_bdt, compare_at_bdt, stock, sku, weight_kg, image) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE \
+               size = VALUES(size), price_bdt = VALUES(price_bdt), compare_at_bdt = VALUES(compare_at_bdt), \
+               stock = VALUES(stock), sku = VALUES(sku), weight_kg = VALUES(weight_kg), image = VALUES(image)",
+        )
+        .bind(&vid)
+        .bind(product_id)
+        .bind(&size)
+        .bind(v.price_bdt)
+        .bind(v.compare_at_bdt)
+        .bind(stock)
+        .bind(&sku)
+        .bind(weight_kg)
+        .bind(&v.image)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+        keep_ids.push(vid.clone());
+        saved.push(json!({
+            "id": vid,
+            "product_id": product_id,
+            "size": size,
+            "price_bdt": v.price_bdt,
+            "compare_at_bdt": v.compare_at_bdt,
+            "stock": stock,
+            "sku": sku,
+            "weight_kg": weight_kg,
+            "image": v.image
+        }));
+    }
+
+    // Delete any removed variants for this product
+    let existing: Vec<(String,)> = sqlx::query_as("SELECT id FROM product_variants WHERE product_id = ?")
+        .bind(product_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    for (eid,) in existing {
+        if !keep_ids.contains(&eid) {
+            let _ = sqlx::query("DELETE FROM product_variants WHERE id = ? AND product_id = ?")
+                .bind(&eid)
+                .bind(product_id)
+                .execute(pool)
+                .await;
+        }
+    }
+
+    // Sync base_price_bdt to lowest variant price if variants exist
+    if let Some(min_price) = variants.iter().map(|v| v.price_bdt).min() {
+        let _ = sqlx::query("UPDATE products SET base_price_bdt = ? WHERE id = ?")
+            .bind(min_price)
+            .bind(product_id)
+            .execute(pool)
+            .await;
+    }
+
+    Ok(saved)
+}
+
 #[derive(Deserialize)]
 pub struct ProductPatch {
     pub name: Option<String>,
     pub name_bn: Option<String>,
+    pub slug: Option<String>,
+    pub sku: Option<String>,
+    pub category_id: Option<String>,
     pub base_price_bdt: Option<i32>,
+    pub compare_at_price_bdt: Option<i32>,
+    pub description_en: Option<String>,
+    pub description_bn: Option<String>,
+    pub unit: Option<String>,
+    pub featured: Option<bool>,
+    pub new_arrival: Option<bool>,
     pub status: Option<String>,
+    pub images: Option<Vec<String>>,
+    pub variants: Option<Vec<VariantInput>>,
 }
 
 pub async fn patch_product(
@@ -366,15 +481,52 @@ pub async fn patch_product(
     if let Some(name_bn) = &body.name_bn {
         sqlx::query("UPDATE products SET name_bn = ? WHERE id = ?").bind(name_bn).bind(&id).execute(pool).await.map_err(db_err)?;
     }
+    if let Some(slug) = &body.slug {
+        sqlx::query("UPDATE products SET slug = ? WHERE id = ?").bind(slug).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(sku) = &body.sku {
+        sqlx::query("UPDATE products SET sku = ? WHERE id = ?").bind(sku).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(cat) = &body.category_id {
+        sqlx::query("UPDATE products SET category_id = ? WHERE id = ?").bind(cat).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
     if let Some(price) = body.base_price_bdt {
         sqlx::query("UPDATE products SET base_price_bdt = ? WHERE id = ?").bind(price).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(cmp) = body.compare_at_price_bdt {
+        sqlx::query("UPDATE products SET compare_at_price_bdt = ? WHERE id = ?").bind(cmp).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(d_en) = &body.description_en {
+        sqlx::query("UPDATE products SET description_en = ? WHERE id = ?").bind(d_en).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(d_bn) = &body.description_bn {
+        sqlx::query("UPDATE products SET description_bn = ? WHERE id = ?").bind(d_bn).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(unit) = &body.unit {
+        sqlx::query("UPDATE products SET unit = ? WHERE id = ?").bind(unit).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(f) = body.featured {
+        sqlx::query("UPDATE products SET featured = ? WHERE id = ?").bind(f).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(n) = body.new_arrival {
+        sqlx::query("UPDATE products SET new_arrival = ? WHERE id = ?").bind(n).bind(&id).execute(pool).await.map_err(db_err)?;
     }
     if let Some(status) = &body.status {
         sqlx::query("UPDATE products SET status = ? WHERE id = ?").bind(status).bind(&id).execute(pool).await.map_err(db_err)?;
     }
+    if let Some(imgs) = &body.images {
+        let images_json = serde_json::to_string(imgs).unwrap_or_else(|_| "[]".to_string());
+        sqlx::query("UPDATE products SET images_json = ? WHERE id = ?").bind(&images_json).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
 
-    write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "base_price_bdt": body.base_price_bdt, "status": body.status })).await;
-    Ok(Json(json!({ "updated": true, "id": id })))
+    let mut saved_variants = Vec::new();
+    if let Some(variants) = &body.variants {
+        let p_sku = body.sku.clone().unwrap_or_else(|| "SKU".to_string());
+        saved_variants = sync_product_variants(pool, &id, &p_sku, variants).await?;
+    }
+
+    write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "variants": saved_variants.len(), "status": body.status })).await;
+    Ok(Json(json!({ "updated": true, "id": id, "variants": saved_variants })))
 }
 
 #[derive(serde::Deserialize)]
@@ -393,6 +545,7 @@ pub struct CreateProductInput {
     pub new_arrival: Option<bool>,
     pub status: Option<String>,
     pub images: Option<Vec<String>>,
+    pub variants: Option<Vec<VariantInput>>,
 }
 
 pub async fn create_product(
@@ -414,6 +567,12 @@ pub async fn create_product(
     let cat_id = body.category_id.unwrap_or_else(|| "cat-oil".to_string());
     let status = body.status.unwrap_or_else(|| "Active".to_string());
     let images_json = serde_json::to_string(&body.images.unwrap_or_default()).unwrap_or_else(|_| "[]".to_string());
+    let base_price = body
+        .variants
+        .as_ref()
+        .and_then(|vs| vs.iter().map(|v| v.price_bdt).min())
+        .or(body.base_price_bdt)
+        .unwrap_or(0);
 
     sqlx::query(
         "INSERT INTO products (id, name, name_bn, slug, sku, category_id, description_en, description_bn, base_price_bdt, compare_at_price_bdt, unit, featured, new_arrival, status, images_json) \
@@ -427,7 +586,7 @@ pub async fn create_product(
     .bind(&cat_id)
     .bind(body.description_en.unwrap_or_default())
     .bind(body.description_bn.unwrap_or_default())
-    .bind(body.base_price_bdt.unwrap_or(0))
+    .bind(base_price)
     .bind(body.compare_at_price_bdt)
     .bind(body.unit.unwrap_or_else(|| "L".to_string()))
     .bind(body.featured.unwrap_or(false))
@@ -438,8 +597,14 @@ pub async fn create_product(
     .await
     .map_err(db_err)?;
 
-    write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name })).await;
-    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "variants": [] })))
+    let saved_variants = if let Some(variants) = &body.variants {
+        sync_product_variants(pool, &id, &sku, variants).await?
+    } else {
+        Vec::new()
+    };
+
+    write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name, "variants": saved_variants.len() })).await;
+    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "base_price_bdt": base_price, "variants": saved_variants })))
 }
 
 pub async fn delete_product(
