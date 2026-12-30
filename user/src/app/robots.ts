@@ -13,6 +13,11 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
         allow: '/',
         disallow: ['/order', '/order/success', '/cart', '/track', '/api/', '/preview/'],
       },
+      {
+        userAgent: ['OAI-SearchBot', 'Claude-SearchBot', 'PerplexityBot', 'Google-Extended'],
+        allow: '/',
+        disallow: ['/order', '/cart', '/track', '/api/'],
+      },
     ],
     sitemap: `${base}/sitemap.xml`,
     host: base,

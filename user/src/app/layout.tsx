@@ -75,10 +75,18 @@ export async function generateMetadata(): Promise<Metadata> {
       url: baseUrl,
       locale: 'bn_BD',
       siteName: settings.site_name,
-      images: ['/images/hero-1.webp'],
+      images: [
+        {
+          url: '/images/og-khandani.jpg',
+          width: 1200,
+          height: 630,
+          alt: 'Khandani Food — Pure Cold-Pressed Mustard Oil Bangladesh',
+        },
+      ],
     },
     twitter: {
       card: 'summary_large_image',
+      images: ['/images/og-khandani.jpg'],
     },
     verification: settings.gsc_verification
       ? { google: settings.gsc_verification }
@@ -88,6 +96,7 @@ export async function generateMetadata(): Promise<Metadata> {
       languages: {
         bn: '/',
         en: '/?lang=en',
+        'x-default': '/',
       },
     },
   };
