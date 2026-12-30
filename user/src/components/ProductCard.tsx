@@ -9,6 +9,7 @@ import { assetUrl, formatBdt } from '@/lib/utils';
 import { useCartStore } from '@/stores/cartStore';
 import { useLangStore } from '@/stores/langStore';
 import { trackEvent } from '@/lib/tracking';
+import { playFeedback } from '@/lib/feedback';
 
 export function ProductCard({ product }: { product: Product }) {
   const addItem = useCartStore((s) => s.addItem);
@@ -102,6 +103,7 @@ export function ProductCard({ product }: { product: Product }) {
                 value: v.price_bdt,
                 items: [{ id: product.id, name: product.name, price: v.price_bdt, quantity: 1 }],
               });
+              playFeedback('success');
               toast.success(`কার্টে যোগ হয়েছে (${v.size})`);
             }}
             className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-border bg-background hover:bg-muted active:scale-[0.95] transition-all"

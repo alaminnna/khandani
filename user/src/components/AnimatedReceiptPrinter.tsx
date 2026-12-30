@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Printer, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, formatBdt } from '@/lib/utils';
+import { playFeedback } from '@/lib/feedback';
 
 export interface ReceiptItem {
   name: string;
@@ -57,6 +58,7 @@ export function AnimatedReceiptPrinter({
 
   // Button morphs into printer (0.7s silky ease-out) -> paper feeds UP with stepped pauses
   useEffect(() => {
+    if (printRun === 1) playFeedback('success');
     const startTimer = setTimeout(() => {
       setPhase('printing');
     }, 420);
@@ -94,6 +96,7 @@ export function AnimatedReceiptPrinter({
     try {
       await navigator.clipboard.writeText(receipt.order_number);
       setCopied(true);
+      playFeedback('tap');
       toast.success(isEn ? 'Order number copied' : 'অর্ডার নম্বর কপি হয়েছে');
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -111,7 +114,11 @@ export function AnimatedReceiptPrinter({
   };
 
   const handlePrint = () => {
-    if (typeof window !== 'undefined') window.print();
+    playFeedback('tap');
+    setPhase('done');
+    if (typeof window !== 'undefined') {
+      requestAnimationFrame(() => window.print());
+    }
   };
 
   return (

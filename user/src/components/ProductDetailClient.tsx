@@ -25,6 +25,7 @@ import { assetUrl, cn, formatBdt } from '@/lib/utils';
 import { useCartStore } from '@/stores/cartStore';
 import { useLangStore } from '@/stores/langStore';
 import { trackEvent } from '@/lib/tracking';
+import { playFeedback } from '@/lib/feedback';
 
 export function ProductDetailClient({
   product,
@@ -112,6 +113,7 @@ export function ProductDetailClient({
   };
 
   const handleSelectVariant = (id: string, image?: string) => {
+    playFeedback('tap');
     setVariantId(id);
     setQty(1);
     if (image) {
@@ -162,6 +164,7 @@ export function ProductDetailClient({
       content_ids: [product.id],
       value: variant.price_bdt * qty,
     });
+    playFeedback('success');
     toast.success(`কার্টে যোগ হয়েছে (${variant.size})`);
   };
 

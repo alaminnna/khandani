@@ -3,11 +3,12 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Moon, ShoppingBag, Sun } from 'lucide-react';
+import { Moon, ShoppingBag, Sun, Volume2, VolumeX } from 'lucide-react';
 import type { Category, PublicSettings } from '@/lib/types';
 import { useCartStore } from '@/stores/cartStore';
 import { useLangStore } from '@/stores/langStore';
 import { useUserThemeStore } from '@/stores/themeStore';
+import { isFeedbackEnabled, playFeedback, setFeedbackEnabled } from '@/lib/feedback';
 import { cn } from '@/lib/utils';
 
 export function SiteHeader({
@@ -21,7 +22,19 @@ export function SiteHeader({
   const { theme, toggle: toggleTheme } = useUserThemeStore();
   const [scrolled, setScrolled] = useState(false);
   const [pop, setPop] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
   const count = useCartStore((s) => s.items.reduce((sum, i) => sum + i.qty, 0));
+
+  useEffect(() => {
+    setSoundOn(isFeedbackEnabled());
+  }, []);
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    setFeedbackEnabled(next);
+    if (next) playFeedback('tap');
+  };
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -132,6 +145,16 @@ export function SiteHeader({
               EN
             </button>
           </div>
+          {/* Sound + Haptic Toggle */}
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundOn ? 'Mute sound & haptics' : 'Enable sound & haptics'}
+            title={soundOn ? 'Sound & Haptics: ON' : 'Sound & Haptics: OFF'}
+            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted transition-colors"
+          >
+            {soundOn ? <Volume2 className="h-4 w-4 text-[#A36F0D] dark:text-[#E3B341]" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
+          </button>
           {/* Dark / Light Mode Toggle */}
           <button
             type="button"

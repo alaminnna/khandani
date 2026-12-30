@@ -317,24 +317,48 @@
   will-change: transform, opacity;
 }
 
-/* Clean receipt printing via window.print() */
+/* Clean receipt printing via window.print() — hides everything except receipt invoice */
 @media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
   header,
   footer,
   nav,
   .no-print {
     display: none !important;
   }
-  body {
-    background: #ffffff !important;
-    padding: 0 !important;
+  body * {
+    visibility: hidden !important;
+  }
+  .print-receipt-only,
+  .print-receipt-only * {
+    visibility: visible !important;
   }
   .print-receipt-only {
+    position: fixed !important;
+    left: 50% !important;
+    top: 12mm !important;
+    transform: translateX(-50%) !important;
+    width: 100% !important;
+    max-width: 360px !important;
     box-shadow: none !important;
+    filter: none !important;
     border: 1px solid #d1d5db !important;
-    max-width: 340px !important;
-    margin: 0 auto !important;
-    transform: none !important;
+    background: #ffffff !important;
     animation: none !important;
+    overflow: visible !important;
+    z-index: 999999 !important;
+  }
+  @page {
+    size: auto;
+    margin: 8mm;
   }
 }

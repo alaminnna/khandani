@@ -132,6 +132,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       className={`${hindSiliguri.variable} ${balooDa2.variable} ${spaceMono.variable}`}
     >
       <head>
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `html,body{background-color:#FBF6EC;color:#0B2E1F;}html.dark,html.dark body{background-color:#071710;color:#F4F0E6;}`,
+          }}
+        />
         <link
           rel="preload"
           as="image"
