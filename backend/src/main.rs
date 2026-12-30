@@ -77,7 +77,14 @@ async fn main() {
     } else {
         CorsLayer::new()
             .allow_origin(origins)
-            .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
             .allow_headers(Any)
     };
 
@@ -101,17 +108,28 @@ async fn main() {
         .route("/admin/dashboard", get(routes::admin::get_dashboard))
         .route("/admin/orders/counts", get(routes::admin::get_order_counts))
         .route("/admin/orders", get(routes::admin::get_orders))
+        .route("/admin/orders/{id}/confirm", post(routes::admin::confirm_order))
+        .route("/admin/orders/{id}/cancel", post(routes::admin::cancel_order))
+        .route("/admin/orders/{id}/status", post(routes::admin::set_order_status))
         .route("/admin/inventory", get(routes::admin::get_inventory))
         .route("/admin/customers", get(routes::admin::get_customers))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
         .route("/admin/reports/summary", get(routes::admin::get_reports_summary))
         .route("/admin/settings/integrations", get(routes::admin::get_integrations_settings))
-        .route("/admin/products", get(routes::admin::list_products))
-        .route("/admin/products/{id}", axum::routing::patch(routes::admin::patch_product))
+        .route("/admin/products", get(routes::admin::list_products).post(routes::admin::create_product))
+        .route(
+            "/admin/products/{id}",
+            axum::routing::patch(routes::admin::patch_product).delete(routes::admin::delete_product),
+        )
         .route("/admin/categories", get(routes::admin::list_categories))
         .route("/admin/categories/{id}", axum::routing::patch(routes::admin::patch_category))
         .route("/admin/coupons", get(routes::admin::list_coupons).post(routes::admin::create_coupon))
-        .route("/admin/coupons/{id}", axum::routing::delete(routes::admin::delete_coupon))
+        .route(
+            "/admin/coupons/{id}",
+            axum::routing::patch(routes::admin::patch_coupon)
+                .put(routes::admin::patch_coupon)
+                .delete(routes::admin::delete_coupon),
+        )
         .route("/admin/reviews", get(routes::admin::list_reviews))
         .route("/admin/reviews/{id}", axum::routing::patch(routes::admin::patch_review))
         .route("/admin/pages/{slug}", axum::routing::patch(routes::admin::upsert_page))

@@ -694,7 +694,7 @@ export function SimpleOrderClient({
     }
   };
 
-  if (lines.length === 0) {
+  if (lines.length === 0 && !printedReceipt) {
     return (
       <div className="mx-auto max-w-md px-4 py-20 text-center font-bn space-y-4">
         <h1 className="text-2xl font-bold text-[#0B2E1F]">

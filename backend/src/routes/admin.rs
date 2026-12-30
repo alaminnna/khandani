@@ -377,6 +377,84 @@ pub async fn patch_product(
     Ok(Json(json!({ "updated": true, "id": id })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct CreateProductInput {
+    pub name: String,
+    pub name_bn: Option<String>,
+    pub slug: Option<String>,
+    pub sku: Option<String>,
+    pub category_id: Option<String>,
+    pub base_price_bdt: Option<i32>,
+    pub compare_at_price_bdt: Option<i32>,
+    pub description_en: Option<String>,
+    pub description_bn: Option<String>,
+    pub unit: Option<String>,
+    pub featured: Option<bool>,
+    pub new_arrival: Option<bool>,
+    pub status: Option<String>,
+    pub images: Option<Vec<String>>,
+}
+
+pub async fn create_product(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<CreateProductInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let id = format!("prod-{}", &Uuid::new_v4().to_string()[..8]);
+    let name = body.name.trim().to_string();
+    let name_bn = body.name_bn.unwrap_or_else(|| name.clone());
+    let slug = body
+        .slug
+        .unwrap_or_else(|| name.to_lowercase().replace(' ', "-"))
+        .trim()
+        .to_string();
+    let sku = body.sku.unwrap_or_else(|| format!("KF-{}", &id[5..].to_uppercase()));
+    let cat_id = body.category_id.unwrap_or_else(|| "cat-oil".to_string());
+    let status = body.status.unwrap_or_else(|| "Active".to_string());
+    let images_json = serde_json::to_string(&body.images.unwrap_or_default()).unwrap_or_else(|_| "[]".to_string());
+
+    sqlx::query(
+        "INSERT INTO products (id, name, name_bn, slug, sku, category_id, description_en, description_bn, base_price_bdt, compare_at_price_bdt, unit, featured, new_arrival, status, images_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&name)
+    .bind(&name_bn)
+    .bind(&slug)
+    .bind(&sku)
+    .bind(&cat_id)
+    .bind(body.description_en.unwrap_or_default())
+    .bind(body.description_bn.unwrap_or_default())
+    .bind(body.base_price_bdt.unwrap_or(0))
+    .bind(body.compare_at_price_bdt)
+    .bind(body.unit.unwrap_or_else(|| "L".to_string()))
+    .bind(body.featured.unwrap_or(false))
+    .bind(body.new_arrival.unwrap_or(false))
+    .bind(&status)
+    .bind(&images_json)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name })).await;
+    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "variants": [] })))
+}
+
+pub async fn delete_product(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let _ = sqlx::query("DELETE FROM product_variants WHERE product_id = ?").bind(&id).execute(pool).await;
+    sqlx::query("DELETE FROM products WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+    write_audit(pool, &claims, "delete", &format!("products/{id}"), json!({})).await;
+    Ok(Json(json!({ "deleted": true })))
+}
+
 // ---------------------------------------------------------------------------
 // 3. Categories CRUD
 // ---------------------------------------------------------------------------
@@ -488,6 +566,50 @@ pub async fn create_coupon(
 
     write_audit(pool, &claims, "create", &format!("coupons/{code}"), json!({ "value": body.value })).await;
     Ok(Json(json!({ "id": id, "code": code, "type": body.r#type, "value": body.value, "min_order_bdt": body.min_order_bdt.unwrap_or(0), "expiry_date": expiry, "usage_limit": body.usage_limit.unwrap_or(100), "used_count": 0, "active": body.active.unwrap_or(true) })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct PatchCouponInput {
+    pub code: Option<String>,
+    pub r#type: Option<String>,
+    pub value: Option<i32>,
+    pub min_order_bdt: Option<i32>,
+    pub expiry_date: Option<String>,
+    pub usage_limit: Option<i32>,
+    pub active: Option<bool>,
+}
+
+pub async fn patch_coupon(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<PatchCouponInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    if let Some(code) = &body.code {
+        sqlx::query("UPDATE coupons SET code = ? WHERE id = ?").bind(code.trim().to_uppercase()).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(t) = &body.r#type {
+        sqlx::query("UPDATE coupons SET type = ? WHERE id = ?").bind(t).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(v) = body.value {
+        sqlx::query("UPDATE coupons SET value = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(m) = body.min_order_bdt {
+        sqlx::query("UPDATE coupons SET min_order_bdt = ? WHERE id = ?").bind(m).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(exp) = &body.expiry_date {
+        sqlx::query("UPDATE coupons SET expiry_date = ? WHERE id = ?").bind(exp).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(lim) = body.usage_limit {
+        sqlx::query("UPDATE coupons SET usage_limit = ? WHERE id = ?").bind(lim).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(active) = body.active {
+        sqlx::query("UPDATE coupons SET active = ? WHERE id = ?").bind(active).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    write_audit(pool, &claims, "update", &format!("coupons/{id}"), json!({ "active": body.active })).await;
+    Ok(Json(json!({ "updated": true, "id": id })))
 }
 
 pub async fn delete_coupon(
@@ -812,6 +934,7 @@ pub async fn get_orders(
                 "phone": phone,
                 "address": address,
                 "area": area,
+                "zone_id": area,
                 "status": status,
                 "payment_status": "unpaid",
                 "payment_method": "cod",
@@ -831,6 +954,72 @@ pub async fn get_orders(
         })
         .collect();
     Ok(Json(json!({ "items": items, "total": items.len() })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct OrderStatusBody {
+    pub status: String,
+}
+
+pub async fn confirm_order(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query("UPDATE orders SET status = 'confirmed' WHERE id = ? OR order_number = ?")
+        .bind(&id)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    write_audit(pool, &claims, "confirm", &format!("orders/{id}"), json!({})).await;
+    Ok(Json(json!({ "id": id, "status": "confirmed" })))
+}
+
+pub async fn cancel_order(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = ? OR order_number = ?")
+        .bind(&id)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    write_audit(pool, &claims, "cancel", &format!("orders/{id}"), json!({})).await;
+    Ok(Json(json!({ "id": id, "status": "cancelled" })))
+}
+
+pub async fn set_order_status(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<OrderStatusBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let st = body.status.trim().to_lowercase();
+    let allowed = ["pending", "confirmed", "shipped", "delivered", "returned", "cancelled"];
+    if !allowed.contains(&st.as_str()) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_STATUS", "message": "Invalid order status" } })),
+        ));
+    }
+    sqlx::query("UPDATE orders SET status = ? WHERE id = ? OR order_number = ?")
+        .bind(&st)
+        .bind(&id)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    write_audit(pool, &claims, "status", &format!("orders/{id}"), json!({ "status": st })).await;
+    Ok(Json(json!({ "id": id, "status": st })))
 }
 
 // ---------------------------------------------------------------------------
@@ -1193,8 +1382,8 @@ pub async fn get_customers(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, i64, i64, String)>(
-        "SELECT phone, MAX(customer_name), MAX(address), COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED), CAST(MAX(created_at) AS CHAR) \
+    let rows = sqlx::query_as::<_, (String, String, String, String, i64, i64, String)>(
+        "SELECT phone, MAX(customer_name), MAX(address), MAX(area), COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED), CAST(MAX(created_at) AS CHAR) \
          FROM orders GROUP BY phone ORDER BY MAX(created_at) DESC LIMIT 100",
     )
     .fetch_all(pool)
@@ -1203,13 +1392,13 @@ pub async fn get_customers(
 
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(phone, name, address, order_count, total_spent_bdt, last_order_at)| {
+        .map(|(phone, name, address, area, order_count, total_spent_bdt, last_order_at)| {
             json!({
                 "id": phone,
                 "name": name,
                 "phone": phone,
                 "address": address,
-                "area": "inside_dhaka",
+                "area": area,
                 "order_count": order_count,
                 "total_spent_bdt": total_spent_bdt,
                 "return_count": 0,
