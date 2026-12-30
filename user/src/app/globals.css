@@ -254,10 +254,34 @@
   }
 }
 
-/* Single smooth continuous bottom-to-top thermal printer feed (no stutter/pauses) */
+/* Stepped thermal printer feed with subtle line-by-line micro-pauses (~2.7s) */
 @keyframes kf-receipt-feed-up {
   0% {
     transform: translate3d(0, 102%, 0);
+  }
+  16% {
+    transform: translate3d(0, 82%, 0);
+  }
+  21% {
+    transform: translate3d(0, 82%, 0);
+  }
+  38% {
+    transform: translate3d(0, 58%, 0);
+  }
+  44% {
+    transform: translate3d(0, 58%, 0);
+  }
+  62% {
+    transform: translate3d(0, 32%, 0);
+  }
+  68% {
+    transform: translate3d(0, 32%, 0);
+  }
+  84% {
+    transform: translate3d(0, 10%, 0);
+  }
+  89% {
+    transform: translate3d(0, 10%, 0);
   }
   100% {
     transform: translate3d(0, 0%, 0);
@@ -303,7 +327,7 @@
 }
 
 .animate-receipt-feed-up {
-  animation: kf-receipt-feed-up 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: kf-receipt-feed-up 2.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;

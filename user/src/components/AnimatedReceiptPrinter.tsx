@@ -56,15 +56,16 @@ export function AnimatedReceiptPrinter({
   const [phase, setPhase] = useState<'entering' | 'printing' | 'retracting' | 'done'>('entering');
   const [copied, setCopied] = useState(false);
 
-  // Button morphs into printer (0.7s silky ease-out) -> paper feeds UP with stepped pauses
+  // Button morphs into printer -> paper feeds UP with stepped thermal pauses + synced haptic/sound
   useEffect(() => {
-    if (printRun === 1) playFeedback('success');
     const startTimer = setTimeout(() => {
       setPhase('printing');
+      playFeedback('print');
     }, 420);
     const doneTimer = setTimeout(() => {
       setPhase('done');
-    }, 2800);
+      playFeedback('success');
+    }, 3120);
     return () => {
       clearTimeout(startTimer);
       clearTimeout(doneTimer);
@@ -137,8 +138,19 @@ export function AnimatedReceiptPrinter({
 
   return (
     <div className="mx-auto w-full max-w-[360px]">
-      {/* Receipt Clip Viewport — paper rises UP from the slot below */}
-      <div className="relative z-10 overflow-hidden px-3 pt-4 -mb-2">
+      {/* Receipt Clip Viewport — paper rises UP from the slot below (tap to skip animation) */}
+      <div
+        onClick={() => {
+          if (phase === 'entering' || phase === 'printing') {
+            setPhase('done');
+          }
+        }}
+        title={phase !== 'done' ? (isEn ? 'Tap to skip' : 'স্কিপ করতে ট্যাপ করুন') : undefined}
+        className={cn(
+          'relative z-10 overflow-hidden px-3 pt-4 -mb-2',
+          phase !== 'done' && 'cursor-pointer'
+        )}
+      >
         <div
           key={printRun}
           className={cn(
