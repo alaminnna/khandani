@@ -148,6 +148,7 @@ export function SimpleOrderClient({
   const [selectedDistrictId, setSelectedDistrictId] = useState('');
   const [selectedUpazilaId, setSelectedUpazilaId] = useState('');
   const [selectedLocation, setSelectedLocation] = useState<SelectedLocation | null>(null);
+  const [pendingIpSuggestion, setPendingIpSuggestion] = useState<SelectedLocation | null>(null);
   const [area, setArea] = useState<DeliveryArea | null>(null);
   const [areaSource, setAreaSource] = useState<'saved' | 'ip' | 'gps' | 'manual' | null>(null);
 
@@ -211,12 +212,9 @@ export function SimpleOrderClient({
           // ignore storage error
         }
 
-        // If no saved area, pre-filter Dhaka division list only (do NOT assume inside Dhaka charge yet)
+        // If no saved area, keep initial state EMPTY (no silent auto-select!).
+        // Only fetch an optional IP suggestion chip ("আপনার এলাকা কি ...?" হ্যাঁ/না).
         if (!restored) {
-          const dhakaDiv = div.find((x) => x.name.toLowerCase() === 'dhaka');
-          if (dhakaDiv) setSelectedDivisionId(dhakaDiv.id);
-
-          // Priority 2: async non-blocking IP suggestion
           fetch('/api/geo/ip')
             .then((r) => r.json())
             .then((data: { ok?: boolean; city?: string }) => {
@@ -227,20 +225,14 @@ export function SimpleOrderClient({
               );
               if (!matchedDist) return;
               const zone = resolveZoneFromGeo(matchedDist.name);
-              const loc: SelectedLocation = {
+              setPendingIpSuggestion({
                 label_bn: matchedDist.bn_name,
                 label_en: matchedDist.name,
                 zone,
                 division_id: matchedDist.division_id,
                 district_id: matchedDist.id,
                 district_name: matchedDist.name,
-              };
-              setSelectedDivisionId(matchedDist.division_id);
-              setSelectedDistrictId(matchedDist.id);
-              setSelectedUpazilaId('');
-              setSelectedLocation((prev) => prev || loc);
-              setArea((prev) => prev || (zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka'));
-              setAreaSource((prev) => prev || 'ip');
+              });
             })
             .catch(() => {
               // Silent skip on timeout/local IP
@@ -791,27 +783,36 @@ export function SimpleOrderClient({
               </button>
             </div>
 
-            {/* IP auto-suggestion chip */}
-            {areaSource === 'ip' && selectedLocation && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9A441]/60 bg-[#F3ECDD] px-3.5 py-2 text-xs font-bn text-[#0B2E1F]">
+            {/* Optional IP suggestion chip — NEVER silently auto-fills! */}
+            {pendingIpSuggestion && !selectedLocation && !divisionSelected && !searchQuery.trim() && (
+              <div className="animate-fade-up flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D9A441]/60 bg-[#F3ECDD] px-3.5 py-2 text-xs font-bn text-[#0B2E1F]">
                 <span>
                   {isEn
-                    ? `Detected area: ${selectedLocation.label_en} — change below if incorrect.`
-                    : `আপনার এলাকা ধরা হয়েছে: ${selectedLocation.label_bn} — ঠিক না হলে নিচে বদলে নিন`}
+                    ? `Is your area ${pendingIpSuggestion.label_en}?`
+                    : `আপনার এলাকা কি ${pendingIpSuggestion.label_bn}?`}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedLocation(null);
-                    setArea(null);
-                    setAreaSource(null);
-                    setSelectedDistrictId('');
-                    setSelectedUpazilaId('');
-                  }}
-                  className="font-semibold text-[#A36F0D] hover:underline"
-                >
-                  {isEn ? 'Clear' : 'বদলান'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyLocation(pendingIpSuggestion, 'manual');
+                      setPendingIpSuggestion(null);
+                      setDivisionSelected(false);
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }}
+                    className="rounded-lg bg-[#0B2E1F] px-3 py-1 text-xs font-bold text-[#E3B341] hover:bg-[#143d2c] transition-colors"
+                  >
+                    {isEn ? 'Yes' : 'হ্যাঁ'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingIpSuggestion(null)}
+                    className="rounded-lg border border-[#0B2E1F]/20 bg-white px-3 py-1 text-xs font-bold text-[#0B2E1F] hover:bg-[#FBF6EC] transition-colors"
+                  >
+                    {isEn ? 'No' : 'না'}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -828,115 +829,123 @@ export function SimpleOrderClient({
               </p>
             )}
 
-            {/* Always-Visible BN+EN Search Box (NEVER hides after selection!) */}
-            <div ref={searchWrapRef} className="relative">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
-              <input
-                type="text"
-                role="combobox"
-                aria-expanded={searchOpen && searchResults.length > 0}
-                aria-autocomplete="list"
-                value={searchQuery}
-                onFocus={() => setSearchOpen(true)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchOpen(true);
-                  setSearchHighlight(-1);
-                }}
-                onKeyDown={(e) => {
-                  if (!searchOpen || searchResults.length === 0) return;
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setSearchHighlight((i) => (i + 1) % searchResults.length);
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setSearchHighlight((i) => (i <= 0 ? searchResults.length - 1 : i - 1));
-                  } else if (e.key === 'Enter' && searchHighlight >= 0) {
-                    e.preventDefault();
-                    const picked = searchResults[searchHighlight];
-                    if (picked) {
-                      applyLocation(picked, 'manual');
-                      setDivisionSelected(false);
-                      setSearchQuery('');
-                      setSearchOpen(false);
-                      setSearchHighlight(-1);
-                    }
-                  } else if (e.key === 'Escape') {
-                    setSearchOpen(false);
-                    setSearchHighlight(-1);
-                  }
-                }}
-                placeholder={
-                  isEn
-                    ? 'Search area — Mirpur, Savar, Chattogram...'
-                    : 'এলাকা খুঁজুন — মিরপুর, সাভার, চট্টগ্রাম...'
-                }
-                className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] pl-10 pr-9 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSearchOpen(false);
+            {/* Path B: Search Box (hides smoothly in Path A manual cascade OR when summary chip shown) */}
+            {!selectedLocation && !divisionSelected && (
+              <div ref={searchWrapRef} className="relative animate-fade-up">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-expanded={searchOpen && searchResults.length > 0}
+                  aria-autocomplete="list"
+                  value={searchQuery}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchOpen(true);
                     setSearchHighlight(-1);
                   }}
-                  aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[#5B6056] hover:bg-[#F3ECDD]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-
-              {searchOpen && searchQuery.trim().length > 0 && searchResults.length > 0 && (
-                <div
-                  role="listbox"
-                  className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-64 overflow-y-auto divide-y divide-[#E6DAC6] rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] shadow-xl"
-                >
-                  {searchResults.map((item, idx) => {
-                    const q = calculateDeliveryQuote(item.zone, rawWeightKg, subtotal);
-                    const highlighted = idx === searchHighlight;
-                    return (
-                      <button
-                        key={`${item.district_id}-${item.upazila_id || 'd'}`}
-                        type="button"
-                        role="option"
-                        aria-selected={highlighted}
-                        onMouseEnter={() => setSearchHighlight(idx)}
-                        onClick={() => {
-                          applyLocation(item, 'manual');
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault(); // NEVER submit order form from search box!
+                      if (searchOpen && searchHighlight >= 0) {
+                        const picked = searchResults[searchHighlight];
+                        if (picked) {
+                          applyLocation(picked, 'manual');
+                          setPendingIpSuggestion(null);
                           setDivisionSelected(false);
                           setSearchQuery('');
                           setSearchOpen(false);
                           setSearchHighlight(-1);
-                        }}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors',
-                          highlighted ? 'bg-[#F3ECDD]' : 'hover:bg-[#F3ECDD]'
-                        )}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <MapPin className="h-4 w-4 shrink-0 text-[#A36F0D]" />
-                          <div className="min-w-0">
-                            <p className="font-bn text-sm font-semibold text-[#0B2E1F] truncate">
-                              {isEn ? item.label_en : `${item.label_bn} (${item.label_en})`}
-                            </p>
-                            <p className="font-bn text-[11px] text-[#5B6056]">
-                              {isEn ? q.zone_label_en : q.zone_label_bn}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
-                          {q.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(q.customer_charge)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                        }
+                      }
+                      return;
+                    }
+                    if (!searchOpen || searchResults.length === 0) return;
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSearchHighlight((i) => (i + 1) % searchResults.length);
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSearchHighlight((i) => (i <= 0 ? searchResults.length - 1 : i - 1));
+                    } else if (e.key === 'Escape') {
+                      setSearchOpen(false);
+                      setSearchHighlight(-1);
+                    }
+                  }}
+                  placeholder={
+                    isEn
+                      ? 'Search area — Mirpur, Savar, Chattogram...'
+                      : 'এলাকা খুঁজুন — মিরপুর, সাভার, চট্টগ্রাম...'
+                  }
+                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] pl-10 pr-9 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                      setSearchHighlight(-1);
+                    }}
+                    aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[#5B6056] hover:bg-[#F3ECDD]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
 
-            {/* State D: Selected Area Summary Chip (with বদলান/Change reset to State A) */}
+                {searchOpen && searchQuery.trim().length > 0 && searchResults.length > 0 && (
+                  <div
+                    role="listbox"
+                    className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#E6DAC6] rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] shadow-lg"
+                  >
+                    {searchResults.map((item, idx) => {
+                      const q = calculateDeliveryQuote(item.zone, rawWeightKg, subtotal);
+                      const highlighted = idx === searchHighlight;
+                      return (
+                        <button
+                          key={`${item.district_id}-${item.upazila_id || 'd'}`}
+                          type="button"
+                          role="option"
+                          aria-selected={highlighted}
+                          onMouseEnter={() => setSearchHighlight(idx)}
+                          onClick={() => {
+                            applyLocation(item, 'manual');
+                            setPendingIpSuggestion(null);
+                            setDivisionSelected(false);
+                            setSearchQuery('');
+                            setSearchOpen(false);
+                            setSearchHighlight(-1);
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors',
+                            highlighted ? 'bg-[#F3ECDD]' : 'hover:bg-[#F3ECDD]'
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MapPin className="h-4 w-4 shrink-0 text-[#A36F0D]" />
+                            <div className="min-w-0">
+                              <p className="font-bn text-sm font-semibold text-[#0B2E1F] truncate">
+                                {isEn ? item.label_en : `${item.label_bn} (${item.label_en})`}
+                              </p>
+                              <p className="font-bn text-[11px] text-[#5B6056]">
+                                {isEn ? q.zone_label_en : q.zone_label_bn}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
+                            {q.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(q.customer_charge)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Selected Summary Chip (shown after Search pick, GPS, IP "হ্যাঁ", or full manual cascade) */}
             {selectedLocation && !searchQuery.trim() && (
               <div className="animate-fade-up flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-700/25 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-bn text-[#0B2E1F]">
                 <div className="flex items-center gap-2 min-w-0">
@@ -978,11 +987,8 @@ export function SimpleOrderClient({
               </div>
             )}
 
-            {/* Progressive Cascading Selectors:
-                State A: Division ONLY
-                State B: Division selected -> District -> Upazila (smooth expand)
-                State C: While typing in search -> District & Upazila HIDDEN */}
-            {!searchQuery.trim() && (
+            {/* Path A: Manual Cascade (hidden when searching OR once summary chip is shown) */}
+            {!searchQuery.trim() && !selectedLocation && (
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-1">
                   <label htmlFor="ord-division" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
