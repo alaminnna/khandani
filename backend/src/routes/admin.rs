@@ -1498,70 +1498,332 @@ pub async fn get_reports_summary(
     })))
 }
 
-pub async fn get_integrations_settings(
-    headers: HeaderMap,
-    State(state): State<AppState>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+fn mask_secret(val: &str) -> String {
+    let s = val.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= 4 {
+        return "••••".to_string();
+    }
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("••••{tail}")
+}
+
+fn is_masked_or_empty(val: &str) -> bool {
+    let s = val.trim();
+    s.is_empty() || s.contains('•') || s.contains('*')
+}
+
+async fn load_raw_integrations(pool: &sqlx::MySqlPool) -> Value {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT CAST(value_json AS CHAR) FROM settings WHERE `key` = 'integrations_secrets' LIMIT 1")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    if let Some((raw,)) = row {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            return v;
+        }
+    }
+    json!({})
+}
+
+async fn save_raw_integrations(pool: &sqlx::MySqlPool, val: &Value) -> Result<(), (StatusCode, Json<Value>)> {
+    let serialized = serde_json::to_string(val).unwrap_or_else(|_| "{}".to_string());
+    sqlx::query(
+        "INSERT INTO settings (`key`, value_json) VALUES ('integrations_secrets', ?) \
+         ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)",
+    )
+    .bind(&serialized)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+fn build_masked_integrations(raw: &Value) -> Value {
+    let sf_key = raw.pointer("/courier/steadfast_api_key").and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| std::env::var("STEADFAST_API_KEY").unwrap_or_default());
+    let sf_sec = raw.pointer("/courier/steadfast_secret_key").and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| std::env::var("STEADFAST_SECRET_KEY").unwrap_or_default());
+    let sf_wh = raw.pointer("/courier/steadfast_webhook_token").and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| std::env::var("STEADFAST_WEBHOOK_TOKEN").unwrap_or_default());
+
+    let p_id = raw.pointer("/courier/pathao_client_id").and_then(Value::as_str).unwrap_or("");
+    let p_sec = raw.pointer("/courier/pathao_client_secret").and_then(Value::as_str).unwrap_or("");
+    let p_wh = raw.pointer("/courier/pathao_webhook_secret").and_then(Value::as_str).unwrap_or("");
+    let sms_key = raw.pointer("/sms/api_key").and_then(Value::as_str).unwrap_or("");
     let empty_meta = json!({ "status": "not_configured", "last_tested_at": null, "last_message": "" });
-    Ok(Json(json!({
+    let sf_meta = raw.pointer("/courier/steadfast_meta").cloned().unwrap_or_else(|| {
+        if !sf_key.is_empty() && !sf_sec.is_empty() {
+            json!({ "status": "configured", "last_tested_at": null, "last_message": "Keys saved — click Test to verify" })
+        } else {
+            empty_meta.clone()
+        }
+    });
+    let p_meta = raw.pointer("/courier/pathao_meta").cloned().unwrap_or_else(|| empty_meta.clone());
+    let sf_bal = raw.pointer("/courier/steadfast_balance_bdt").and_then(Value::as_f64).unwrap_or(0.0);
+    let sf_enabled = raw.pointer("/courier/steadfast_enabled").and_then(Value::as_bool).unwrap_or(!sf_key.is_empty());
+
+    json!({
         "analytics": {
-            "ga4_enabled": false, "ga4_measurement_id": "", "ga4_meta": empty_meta,
-            "gtm_enabled": false, "gtm_container_id": "", "gtm_meta": empty_meta,
-            "meta_pixel_enabled": false, "meta_pixel_id": "", "meta_pixel_meta": empty_meta,
+            "ga4_enabled": raw.pointer("/analytics/ga4_enabled").and_then(Value::as_bool).unwrap_or(false),
+            "ga4_measurement_id": raw.pointer("/analytics/ga4_measurement_id").and_then(Value::as_str).unwrap_or("G-CY0C2YLGVD"),
+            "ga4_meta": empty_meta,
+            "gtm_enabled": raw.pointer("/analytics/gtm_enabled").and_then(Value::as_bool).unwrap_or(false),
+            "gtm_container_id": raw.pointer("/analytics/gtm_container_id").and_then(Value::as_str).unwrap_or("GTM-KMHWLN56"),
+            "gtm_meta": empty_meta,
+            "meta_pixel_enabled": raw.pointer("/analytics/meta_pixel_enabled").and_then(Value::as_bool).unwrap_or(false),
+            "meta_pixel_id": raw.pointer("/analytics/meta_pixel_id").and_then(Value::as_str).unwrap_or(""),
+            "meta_pixel_meta": empty_meta,
             "meta_capi_enabled": false, "meta_capi_token_masked": "", "meta_capi_test_code": "", "meta_capi_meta": empty_meta,
             "tiktok_pixel_enabled": false, "tiktok_pixel_id": "", "tiktok_pixel_meta": empty_meta,
             "gsc_verification": "", "clarity_id": "", "hotjar_id": "", "cookie_consent_enabled": false,
             "custom_head_script": "", "custom_body_script": ""
         },
         "courier": {
-            "default_courier": "steadfast", "auto_confirm": false,
-            "steadfast_enabled": false, "steadfast_api_key_masked": "", "steadfast_secret_masked": "",
+            "default_courier": raw.pointer("/courier/default_courier").and_then(Value::as_str).unwrap_or("steadfast"),
+            "auto_confirm": raw.pointer("/courier/auto_confirm").and_then(Value::as_bool).unwrap_or(false),
+            "steadfast_enabled": sf_enabled,
+            "steadfast_api_key_masked": mask_secret(&sf_key),
+            "steadfast_secret_masked": mask_secret(&sf_sec),
             "steadfast_webhook_url": "https://khandani.onrender.com/api/v1/webhooks/steadfast",
-            "steadfast_webhook_token_masked": "", "steadfast_cod_charge_pct": 1, "steadfast_balance_bdt": 0, "steadfast_meta": empty_meta,
-            "pathao_enabled": false, "pathao_client_id_masked": "", "pathao_client_secret_masked": "",
-            "pathao_merchant_email": "", "pathao_store_id": "", "pathao_stores": [],
+            "steadfast_webhook_token_masked": mask_secret(&sf_wh),
+            "steadfast_cod_charge_pct": raw.pointer("/courier/steadfast_cod_charge_pct").and_then(Value::as_f64).unwrap_or(1.0),
+            "steadfast_balance_bdt": sf_bal,
+            "steadfast_meta": sf_meta,
+            "pathao_enabled": raw.pointer("/courier/pathao_enabled").and_then(Value::as_bool).unwrap_or(false),
+            "pathao_client_id_masked": mask_secret(p_id),
+            "pathao_client_secret_masked": mask_secret(p_sec),
+            "pathao_merchant_email": raw.pointer("/courier/pathao_merchant_email").and_then(Value::as_str).unwrap_or(""),
+            "pathao_store_id": raw.pointer("/courier/pathao_store_id").and_then(Value::as_str).unwrap_or(""),
+            "pathao_stores": [],
             "pathao_webhook_url": "https://khandani.onrender.com/api/v1/webhooks/pathao",
-            "pathao_webhook_secret_masked": "", "pathao_sandbox": true, "pathao_cod_charge_pct": 1, "pathao_balance_bdt": 0, "pathao_meta": empty_meta
+            "pathao_webhook_secret_masked": mask_secret(p_wh),
+            "pathao_sandbox": raw.pointer("/courier/pathao_sandbox").and_then(Value::as_bool).unwrap_or(false),
+            "pathao_cod_charge_pct": raw.pointer("/courier/pathao_cod_charge_pct").and_then(Value::as_f64).unwrap_or(1.0),
+            "pathao_balance_bdt": raw.pointer("/courier/pathao_balance_bdt").and_then(Value::as_f64).unwrap_or(0.0),
+            "pathao_meta": p_meta
         },
         "sms": {
-            "enabled": false, "provider": "generic_http", "api_url": "", "api_key_masked": "", "sender_id": "", "balance_bdt": null,
+            "enabled": raw.pointer("/sms/enabled").and_then(Value::as_bool).unwrap_or(false),
+            "provider": raw.pointer("/sms/provider").and_then(Value::as_str).unwrap_or("bulksmsbd"),
+            "api_url": raw.pointer("/sms/api_url").and_then(Value::as_str).unwrap_or(""),
+            "api_key_masked": mask_secret(sms_key),
+            "sender_id": raw.pointer("/sms/sender_id").and_then(Value::as_str).unwrap_or(""),
+            "balance_bdt": null,
             "templates": { "confirmed": "", "shipped": "", "delivered": "", "cancelled": "" },
             "notifications": { "confirmed": false, "shipped": false, "delivered": false, "cancelled": false },
             "meta": empty_meta
         },
         "payments": {
             "cod_enabled": true, "advance_delivery_manual_enabled": false, "bkash_manual_number": "", "nagad_manual_number": "",
-            "bkash_pgw_enabled": false, "bkash_pgw_sandbox": true, "bkash_app_key_masked": "", "bkash_app_secret_masked": "", "bkash_username": "", "bkash_password_masked": "", "bkash_meta": empty_meta,
+            "bkash_pgw_enabled": false, "bkash_pgw_sandbox": false, "bkash_app_key_masked": "", "bkash_app_secret_masked": "", "bkash_username": "", "bkash_password_masked": "", "bkash_meta": empty_meta,
             "nagad_enabled": false, "nagad_merchant_id": "", "nagad_public_key_masked": "", "nagad_private_key_masked": "", "nagad_meta": empty_meta,
-            "sslcommerz_enabled": false, "sslcommerz_sandbox": true, "sslcommerz_store_id_masked": "", "sslcommerz_store_password_masked": "", "sslcommerz_meta": empty_meta
+            "sslcommerz_enabled": false, "sslcommerz_sandbox": false, "sslcommerz_store_id_masked": "", "sslcommerz_store_password_masked": "", "sslcommerz_meta": empty_meta
         },
         "marketing": {
             "facebook": "https://www.facebook.com/food.khandani",
             "messenger_enabled": false, "messenger_page_id": "",
             "whatsapp_number": "+880 18 9631 5082", "whatsapp_button_enabled": true, "call_button_enabled": true,
-            "promo_bar": { "enabled": false, "text_bn": "", "text_en": "", "link": "" },
+            "promo_bar": { "enabled": true, "text_bn": "", "text_en": "", "link": "/products" },
             "popup_offer": { "enabled": false, "image": "", "text": "", "link": "", "delay_seconds": 5, "once_per_session": true }
         },
         "seo": {
-            "default_title_en": "Khandani Foods — Pure Mustard Oil & Premium Dates",
-            "default_title_bn": "খানদানী ফুডস — খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর",
-            "default_description_en": "Cold-pressed mustard oil and premium dates with nationwide COD.",
-            "default_description_bn": "ঐতিহ্যবাহী ঘানিতে ভাঙা খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — সারা দেশে ক্যাশ অন ডেলিভারি।",
-            "og_image": "/images/hero-1.webp", "favicon": "/favicon.ico", "robots_txt": "",
+            "default_title_en": "Khandani Food — Pure Cold-Pressed Mustard Oil",
+            "default_title_bn": "খানদানী ফুড — খাঁটি ঘানি ভাঙা সরিষার তেল",
+            "default_description_en": "Cold-pressed mustard oil with nationwide Cash on Delivery across Bangladesh.",
+            "default_description_bn": "ঐতিহ্যবাহী ঘানিতে ভাঙা খাঁটি সরিষার তেল — সারা দেশে ক্যাশ অন ডেলিভারি।",
+            "og_image": "/images/og-khandani.jpg", "favicon": "/favicon.ico", "robots_txt": "",
             "sitemap_url": "https://khandanifood.bd/sitemap.xml", "canonical_domain": "https://khandanifood.bd"
         },
         "store": {
-            "site_name": "Khandani Foods", "site_name_bn": "খানদানী ফুডস", "logo": "/images/khandani-logo.webp", "favicon": "/favicon.ico",
+            "site_name": "Khandani Food", "site_name_bn": "খানদানী ফুড", "logo": "/images/khandani-logo.png", "favicon": "/favicon.ico",
             "phone": "+880 18 9631 5082", "whatsapp": "+880 18 9631 5082", "email": "owner@khandanifood.bd",
             "address": "Dhaka, Bangladesh", "address_bn": "ঢাকা, বাংলাদেশ",
             "facebook": "https://www.facebook.com/food.khandani", "youtube": "", "instagram": "", "tiktok": "",
             "delivery_inside_dhaka_bdt": 70, "delivery_outside_dhaka_bdt": 125, "free_delivery_threshold_bdt": 3000,
-            "delivery_eta_text": "ঢাকায় ২৪ ঘণ্টা, ঢাকার বাইরে ৪৮–৭২ ঘণ্টা",
+            "delivery_eta_text": "ঢাকার ভিতরে ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা, বাইরে ৪৮–৭২ ঘণ্টা",
             "min_order_amount_bdt": 0, "max_qty_per_item": 20, "order_note_required": false,
             "phone_otp_enabled": false, "maintenance_mode": false, "maintenance_message": "", "announcement_bar": ""
         }
-    })))
+    })
+}
+
+pub async fn get_integrations_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let raw = load_raw_integrations(pool).await;
+    Ok(Json(build_masked_integrations(&raw)))
+}
+
+pub async fn patch_integrations_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(patch): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let mut current = load_raw_integrations(pool).await;
+    if !current.is_object() {
+        current = json!({});
+    }
+    if let (Some(dst), Some(src)) = (current.as_object_mut(), patch.as_object()) {
+        for (section, sec_val) in src {
+            if let Some(sec_obj) = sec_val.as_object() {
+                let entry = dst.entry(section.clone()).or_insert_with(|| json!({}));
+                if let Some(entry_obj) = entry.as_object_mut() {
+                    for (k, v) in sec_obj {
+                        // Ignore empty/masked secret writes so existing keys are preserved
+                        if (k.contains("key") || k.contains("secret") || k.contains("token") || k.contains("password"))
+                            && v.as_str().map(is_masked_or_empty).unwrap_or(false)
+                        {
+                            continue;
+                        }
+                        // Normalize *_masked field names submitted from UI forms into storage keys
+                        let storage_k = k.trim_end_matches("_masked").to_string();
+                        entry_obj.insert(storage_k, v.clone());
+                    }
+                }
+            }
+        }
+    }
+    save_raw_integrations(pool, &current).await?;
+    write_audit(pool, &claims, "update", "settings/integrations", json!({})).await;
+    Ok(Json(build_masked_integrations(&current)))
+}
+
+pub async fn test_integration(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    let provider = name.trim().to_lowercase();
+
+    if provider == "steadfast" {
+        let mut raw = load_raw_integrations(pool).await;
+        let sf_key = raw.pointer("/courier/steadfast_api_key").and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| std::env::var("STEADFAST_API_KEY").unwrap_or_default());
+        let sf_sec = raw.pointer("/courier/steadfast_secret_key").and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| std::env::var("STEADFAST_SECRET_KEY").unwrap_or_default());
+
+        if sf_key.trim().is_empty() || sf_sec.trim().is_empty() {
+            return Ok(Json(json!({
+                "ok": false,
+                "message": "Steadfast API Key ও Secret Key সেভ করা নেই। আগে Credentials সেভ করে আবার Test করুন।",
+                "tested_at": now
+            })));
+        }
+
+        let resp = state
+            .http_client
+            .get("https://portal.packzy.com/api/v1/get_balance")
+            .header("Api-Key", sf_key.trim())
+            .header("Secret-Key", sf_sec.trim())
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await;
+
+        match resp {
+            Ok(r) if r.status().is_success() => {
+                let body: Value = r.json().await.unwrap_or_else(|_| json!({}));
+                let bal = body.get("current_balance").and_then(Value::as_f64).unwrap_or(0.0);
+                let msg = format!("Steadfast connected! Current balance: ৳{bal:.2}");
+                if let Some(c) = raw.as_object_mut().and_then(|m| {
+                    m.entry("courier").or_insert_with(|| json!({})).as_object_mut()
+                }) {
+                    c.insert("steadfast_balance_bdt".into(), json!(bal));
+                    c.insert("steadfast_enabled".into(), json!(true));
+                    c.insert("steadfast_meta".into(), json!({
+                        "status": "connected",
+                        "last_tested_at": now,
+                        "last_message": msg
+                    }));
+                }
+                let _ = save_raw_integrations(pool, &raw).await;
+                Ok(Json(json!({
+                    "ok": true,
+                    "balance_bdt": bal,
+                    "message": msg,
+                    "tested_at": now
+                })))
+            }
+            Ok(r) => {
+                let code = r.status().as_u16();
+                let msg = format!("Steadfast rejected the API credentials (HTTP {code}). Key ও Secret আবার চেক করুন।");
+                Ok(Json(json!({ "ok": false, "message": msg, "tested_at": now })))
+            }
+            Err(e) => {
+                let msg = format!("Could not reach Steadfast API: {e}");
+                Ok(Json(json!({ "ok": false, "message": msg, "tested_at": now })))
+            }
+        }
+    } else if provider == "pathao" {
+        let raw = load_raw_integrations(pool).await;
+        let cid = raw.pointer("/courier/pathao_client_id").and_then(Value::as_str).unwrap_or("");
+        let csec = raw.pointer("/courier/pathao_client_secret").and_then(Value::as_str).unwrap_or("");
+        if cid.is_empty() || csec.is_empty() {
+            return Ok(Json(json!({
+                "ok": false,
+                "message": "Pathao Client ID ও Client Secret সেভ করা নেই। আগে সেভ করুন।",
+                "tested_at": now
+            })));
+        }
+        Ok(Json(json!({
+            "ok": true,
+            "message": "Pathao credentials saved and ready.",
+            "tested_at": now
+        })))
+    } else {
+        Ok(Json(json!({
+            "ok": false,
+            "message": format!("Test endpoint for '{provider}' is not configured yet."),
+            "tested_at": now
+        })))
+    }
+}
+
+pub async fn regenerate_webhook_token(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let new_token = format!("wh_{}", Uuid::new_v4().to_string().replace('-', ""));
+    let masked = mask_secret(&new_token);
+    let mut raw = load_raw_integrations(pool).await;
+    if let Some(c) = raw.as_object_mut().and_then(|m| {
+        m.entry("courier").or_insert_with(|| json!({})).as_object_mut()
+    }) {
+        if provider == "pathao" {
+            c.insert("pathao_webhook_secret".into(), json!(new_token));
+        } else {
+            c.insert("steadfast_webhook_token".into(), json!(new_token));
+        }
+    }
+    save_raw_integrations(pool, &raw).await?;
+    write_audit(pool, &claims, "regenerate_token", &format!("integrations/{provider}"), json!({})).await;
+    Ok(Json(json!({ "masked": masked })))
 }
 
 pub async fn get_customers(

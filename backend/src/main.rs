@@ -102,6 +102,7 @@ async fn main() {
         .route("/coupons/validate", post(routes::public::validate_coupon))
         .route("/orders", post(routes::public::create_order))
         .route("/orders/track", get(routes::public::track_order))
+        .route("/webhooks/steadfast", post(routes::public::webhook_steadfast))
         // Admin Auth & Full CRUD (JWT + Owner 403 enforcement)
         .route("/admin/login", post(routes::admin::login))
         .route("/admin/auth/change-password", post(routes::admin::change_password))
@@ -115,7 +116,12 @@ async fn main() {
         .route("/admin/customers", get(routes::admin::get_customers))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
         .route("/admin/reports/summary", get(routes::admin::get_reports_summary))
-        .route("/admin/settings/integrations", get(routes::admin::get_integrations_settings))
+        .route(
+            "/admin/settings/integrations",
+            get(routes::admin::get_integrations_settings).patch(routes::admin::patch_integrations_settings),
+        )
+        .route("/admin/integrations/{name}/test", post(routes::admin::test_integration))
+        .route("/admin/integrations/{provider}/regenerate-token", post(routes::admin::regenerate_webhook_token))
         .route("/admin/products", get(routes::admin::list_products).post(routes::admin::create_product))
         .route(
             "/admin/products/{id}",

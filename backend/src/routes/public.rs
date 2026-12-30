@@ -719,6 +719,64 @@ pub async fn track_order(
     })))
 }
 
+/// Public Steadfast Courier webhook handler (2xx <5s, maps delivery status safely).
+pub async fn webhook_steadfast(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
+    let Some(pool) = state.pool.as_ref() else {
+        return Ok(Json(json!({ "ok": true, "ignored": "db_unavailable" })));
+    };
+
+    let invoice = payload
+        .get("invoice")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let consignment_id = payload
+        .get("consignment_id")
+        .map(|v| v.to_string().trim_matches('"').to_string())
+        .unwrap_or_default();
+    let tracking_code = payload
+        .get("tracking_code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let raw_status = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+
+    let mapped_status = match raw_status.as_str() {
+        "delivered" | "partial_delivered" | "delivered_approval_pending" => Some("delivered"),
+        "cancelled" | "cancelled_approval_pending" => Some("cancelled"),
+        "hold" | "pending" | "in_review" => Some("shipped"),
+        _ => None,
+    };
+
+    if !invoice.is_empty() || !consignment_id.is_empty() {
+        if let Some(st) = mapped_status {
+            let _ = sqlx::query(
+                "UPDATE orders SET status = ?, courier = COALESCE(courier, 'steadfast'), \
+                 tracking_code = COALESCE(NULLIF(?, ''), tracking_code), \
+                 consignment_id = COALESCE(NULLIF(?, ''), consignment_id) \
+                 WHERE UPPER(order_number) = UPPER(?) OR consignment_id = ?",
+            )
+            .bind(st)
+            .bind(tracking_code)
+            .bind(&consignment_id)
+            .bind(invoice)
+            .bind(&consignment_id)
+            .execute(pool)
+            .await;
+        }
+    }
+
+    Ok(Json(json!({ "ok": true, "status": "received" })))
+}
+
 /// Public cached proxy for Backblaze B2 `allPrivate` bucket images.
 /// Caches B2 auth token in memory for 12 hours and returns 1-year immutable Cache-Control
 /// so browsers / Cloudflare Edge cache aggressively with ZERO repeat B2 egress.
