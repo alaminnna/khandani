@@ -77,10 +77,7 @@ export function HeroMorph({
   const parts = titleText.split(/(ঝাঁজ)/);
 
   return (
-    <section
-      className="relative overflow-hidden border-b border-border"
-      style={{ backgroundColor: '#FBF6EC', color: '#1A1A14' }}
-    >
+    <section className="relative overflow-hidden border-b border-border bg-[#FBF6EC] text-[#1A1A14] dark:bg-[#071710] dark:text-[#F4F0E6] transition-colors duration-200">
       <div className="mx-auto grid max-w-7xl items-center lg:grid-cols-12">
         {/* Copy Column (Left on PC, Bottom on Phone) */}
         <div className="order-2 lg:order-1 lg:col-span-6 px-4 py-7 sm:px-8 sm:py-12 lg:py-16 lg:pr-10 space-y-4">
@@ -88,8 +85,8 @@ export function HeroMorph({
             key={`badge-${safeIndex}-${lang}`}
             className={
               isEn
-                ? 'animate-fade-up text-lg sm:text-2xl text-[#A36F0D] leading-none'
-                : 'animate-fade-up font-bn text-xs sm:text-sm font-semibold text-[#A36F0D] leading-none'
+                ? 'animate-fade-up text-lg sm:text-2xl text-[#A36F0D] dark:text-[#E3B341] leading-none'
+                : 'animate-fade-up font-bn text-xs sm:text-sm font-semibold text-[#A36F0D] dark:text-[#E3B341] leading-none'
             }
             style={isEn ? { fontFamily: '"Palm Coffee", cursive' } : undefined}
           >
@@ -136,7 +133,7 @@ export function HeroMorph({
           {subtitle && (
             <p
               key={`sub-${safeIndex}-${lang}`}
-              className="animate-fade-up font-bn text-[15px] sm:text-[17px] text-[#3D423A] max-w-lg leading-[1.65]"
+              className="animate-fade-up font-bn text-[15px] sm:text-[17px] text-[#3D423A] dark:text-[#C8D6CE] max-w-lg leading-[1.65]"
               style={{ animationDelay: '80ms' }}
             >
               {subtitle}
@@ -158,7 +155,7 @@ export function HeroMorph({
             <Link
               href={currentCms?.secondary_button_link || '/track'}
               prefetch
-              className="inline-flex min-h-[48px] items-center rounded-xl border border-[#0B2E1F]/25 bg-white/60 px-5 py-2.5 text-sm font-bn font-semibold text-[#0B2E1F] hover:bg-white active:scale-[0.98] transition-colors whitespace-nowrap"
+              className="inline-flex min-h-[48px] items-center rounded-xl border border-[#0B2E1F]/25 bg-white/60 px-5 py-2.5 text-sm font-bn font-semibold text-[#0B2E1F] hover:bg-white dark:border-[#E3B341]/35 dark:bg-[#0D2218] dark:text-[#F4F0E6] dark:hover:bg-[#153526] active:scale-[0.98] transition-colors whitespace-nowrap"
             >
               {ctaSecondary}
             </Link>
@@ -166,7 +163,7 @@ export function HeroMorph({
         </div>
 
         {/* Instant SSR Poster + Transparent WebGL MorphSlider Melt Effect (Zero black flash, touch-swipe enabled) */}
-        <div className="order-1 lg:order-2 lg:col-span-6 relative h-[280px] sm:h-[400px] lg:h-[560px] w-full overflow-hidden lg:rounded-bl-[2rem] bg-[#EFE7D6]">
+        <div className="order-1 lg:order-2 lg:col-span-6 relative h-[280px] sm:h-[400px] lg:h-[560px] w-full overflow-hidden lg:rounded-bl-[2rem] bg-[#EFE7D6] dark:bg-[#0D2218]">
           {poster && (
             <img
               src={poster.image}
