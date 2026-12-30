@@ -543,12 +543,32 @@ pub async fn create_order(
 
 #[derive(serde::Deserialize)]
 pub struct TrackQuery {
-    pub order_number: String,
-    pub phone: String,
+    pub q: Option<String>,
+    pub order_number: Option<String>,
+    pub phone: Option<String>,
+}
+
+fn mask_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() <= 2 {
+        return format!("{}***", chars.first().copied().unwrap_or('*'));
+    }
+    let keep = chars.len().min(3);
+    let prefix: String = chars[..keep].iter().collect();
+    format!("{prefix}***")
+}
+
+fn zone_meta(area: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match area {
+        "inside_dhaka" => ("ঢাকার ভিতরে", "Inside Dhaka", "২৪ ঘণ্টা", "24 hours"),
+        "dhaka_suburb" => ("ঢাকার পাশের এলাকা", "Dhaka Suburb", "২৪–৪৮ ঘণ্টা", "24–48 hours"),
+        _ => ("ঢাকার বাইরে", "Outside Dhaka", "৪৮–৭২ ঘণ্টা", "48–72 hours"),
+    }
 }
 
 pub async fn track_order(
-    axum::extract::Query(q): axum::extract::Query<TrackQuery>,
+    axum::extract::Query(params): axum::extract::Query<TrackQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
     let pool = match state.pool.as_ref() {
@@ -566,107 +586,136 @@ pub async fn track_order(
         }
     };
 
-    let order_no = q.order_number.trim().to_uppercase();
-    let phone: String = q.phone.chars().filter(|c| c.is_ascii_digit()).collect();
-    if order_no.is_empty() || phone.len() < 10 {
+    let raw_query = params
+        .q
+        .as_deref()
+        .or(params.order_number.as_deref())
+        .or(params.phone.as_deref())
+        .unwrap_or("")
+        .trim();
+
+    if raw_query.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ApiErrorBody {
                 error: ApiErrorInner {
                     code: "INVALID_INPUT",
-                    message: "Valid order number and phone required".into(),
+                    message: "অর্ডার নম্বর অথবা মোবাইল নম্বর দিন।".into(),
                 },
             }),
         ));
     }
 
-    let row = sqlx::query_as::<_, (String, String, String, String, String, i32, i32, Option<String>, Option<String>, String)>(
-        "SELECT id, order_number, status, payment_status, area, total, delivery_charge, courier, tracking_code, CAST(created_at AS CHAR) \
-         FROM orders WHERE UPPER(order_number) = ? AND phone = ? LIMIT 1",
-    )
-    .bind(&order_no)
-    .bind(&phone)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ApiErrorBody {
-                error: ApiErrorInner {
-                    code: "DB_ERROR",
-                    message: e.to_string(),
-                },
-            }),
-        )
-    })?;
+    let digits: String = raw_query.chars().filter(|c| c.is_ascii_digit()).collect();
+    let looks_like_phone = !raw_query.to_uppercase().starts_with("KF-") && digits.len() >= 10 && digits.len() <= 13;
 
-    let Some((order_id, order_number, status, payment_status, area, total, delivery_charge, courier, tracking_code, created_at)) = row else {
+    type OrderRow = (String, String, String, String, String, String, i32, i32, i32, Option<String>, Option<String>, String);
+    let rows: Vec<OrderRow> = if looks_like_phone {
+        let local_phone = if digits.starts_with("880") && digits.len() == 13 {
+            format!("0{}", &digits[3..])
+        } else {
+            digits.clone()
+        };
+        sqlx::query_as::<_, OrderRow>(
+            "SELECT id, order_number, customer_name, status, payment_status, area, subtotal, delivery_charge, total, courier, tracking_code, CAST(created_at AS CHAR) \
+             FROM orders WHERE phone = ? OR phone = ? ORDER BY created_at DESC LIMIT 10",
+        )
+        .bind(&local_phone)
+        .bind(&digits)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }),
+            )
+        })?
+    } else {
+        let order_no = raw_query.to_uppercase();
+        sqlx::query_as::<_, OrderRow>(
+            "SELECT id, order_number, customer_name, status, payment_status, area, subtotal, delivery_charge, total, courier, tracking_code, CAST(created_at AS CHAR) \
+             FROM orders WHERE UPPER(order_number) = ? ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(&order_no)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }),
+            )
+        })?
+    };
+
+    if rows.is_empty() {
         return Err((
             StatusCode::NOT_FOUND,
             Json(ApiErrorBody {
                 error: ApiErrorInner {
                     code: "NOT_FOUND",
-                    message: "এই অর্ডার নম্বর ও মোবাইল নম্বরে কোনো অর্ডার পাওয়া যায়নি।".into(),
+                    message: "এই নম্বরে অর্ডার পাওয়া যায়নি, নম্বরটা আবার দেখুন".into(),
                 },
             }),
         ));
-    };
+    }
 
-    let items_rows = sqlx::query_as::<_, (String, String, i32, i32)>(
-        "SELECT product_name, size, qty, unit_price_bdt FROM order_items WHERE order_id = ?",
-    )
-    .bind(&order_id)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    let mut orders_out: Vec<Value> = Vec::with_capacity(rows.len());
+    for (order_id, order_number, customer_name, status, payment_status, area, subtotal, delivery_charge, total, courier, tracking_code, created_at) in rows {
+        let items_rows = sqlx::query_as::<_, (String, String, i32, i32)>(
+            "SELECT product_name, size, qty, unit_price_bdt FROM order_items WHERE order_id = ?",
+        )
+        .bind(&order_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
 
-    let items: Vec<Value> = items_rows
-        .into_iter()
-        .map(|(product_name, size, qty, unit_price_bdt)| {
-            json!({
-                "product_name": product_name,
-                "size": size,
-                "qty": qty,
-                "unit_price_bdt": unit_price_bdt
+        let items: Vec<Value> = items_rows
+            .into_iter()
+            .map(|(product_name, size, qty, unit_price_bdt)| {
+                json!({
+                    "product_name": product_name,
+                    "size": size,
+                    "qty": qty,
+                    "unit_price_bdt": unit_price_bdt
+                })
             })
-        })
-        .collect();
+            .collect();
 
-    let iso_created = created_at.replace(' ', "T") + "Z";
-    let status_label = match status.as_str() {
-        "confirmed" => "অর্ডার নিশ্চিত করা হয়েছে",
-        "shipped" => "কুরিয়ারে পাঠানো হয়েছে",
-        "delivered" => "সফলভাবে ডেলিভারি হয়েছে",
-        "cancelled" => "অর্ডার বাতিল করা হয়েছে",
-        "returned" => "অর্ডার রিটার্ন হয়েছে",
-        _ => "অর্ডার গ্রহণ করা হয়েছে",
-    };
-    let mut timeline = vec![json!({
-        "status": "pending",
-        "label": "অর্ডার গ্রহণ করা হয়েছে",
-        "timestamp": iso_created
-    })];
-    if status != "pending" {
-        timeline.push(json!({
+        let (zone_bn, zone_en, eta_bn, eta_en) = zone_meta(&area);
+        let iso_created = created_at.replace(' ', "T") + "Z";
+        orders_out.push(json!({
+            "order_number": order_number,
+            "masked_name": mask_name(&customer_name),
             "status": status,
-            "label": status_label,
-            "note": tracking_code.as_ref().map(|t| format!("Tracking: {t}")),
-            "timestamp": iso_created
+            "payment_status": payment_status,
+            "area": area,
+            "zone_label_bn": zone_bn,
+            "zone_label_en": zone_en,
+            "eta_bn": eta_bn,
+            "eta_en": eta_en,
+            "subtotal": subtotal,
+            "delivery_charge": delivery_charge,
+            "total": total,
+            "courier": courier,
+            "tracking_code": tracking_code,
+            "created_at": iso_created,
+            "items": items
         }));
     }
 
+    let first = orders_out[0].clone();
     Ok(Json(json!({
-        "order_number": order_number,
-        "status": status,
-        "payment_status": payment_status,
-        "area": area,
-        "total": total,
-        "delivery_charge": delivery_charge,
-        "courier": courier,
-        "tracking_code": tracking_code,
-        "created_at": iso_created,
-        "timeline": timeline,
-        "items": items
+        "orders": orders_out,
+        "order_number": first["order_number"],
+        "status": first["status"],
+        "payment_status": first["payment_status"],
+        "area": first["area"],
+        "total": first["total"],
+        "delivery_charge": first["delivery_charge"],
+        "courier": first["courier"],
+        "tracking_code": first["tracking_code"],
+        "created_at": first["created_at"],
+        "items": first["items"]
     })))
 }
 
