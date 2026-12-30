@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import Script from 'next/script';
 import type { PublicSettings } from '@/lib/types';
 
@@ -25,48 +26,51 @@ function hasAnalyticsConsent(): boolean {
   }
 }
 
-function injectMetaPixel(pixelId: string) {
+/**
+ * Exact official Meta Pixel base code (preserves native `arguments` object
+ * semantics in `n.queue` and `n.callMethod.apply(n, arguments)`).
+ */
+function injectOfficialMetaPixel(pixelId: string) {
   if (typeof window === 'undefined' || !pixelId) return;
   if (window.__kfPixelId === pixelId) return;
 
-  if (!window.fbq) {
-    const n: ((...args: unknown[]) => void) & {
-      callMethod?: (...args: unknown[]) => void;
-      queue: unknown[][];
-      push: (...args: unknown[]) => void;
-      loaded: boolean;
-      version: string;
-    } = Object.assign(
-      function (...args: unknown[]) {
-        if (n.callMethod) n.callMethod(...args);
-        else n.queue.push(args);
-      },
-      {
-        queue: [] as unknown[][],
-        push: function (...args: unknown[]) {
-          n.queue.push(args);
-        },
-        loaded: true,
-        version: '2.0',
+  const w = window as unknown as Record<string, any>;
+  if (!w.fbq) {
+    const n: any = function () {
+      if (n.callMethod) {
+        n.callMethod.apply(n, arguments);
+      } else {
+        n.queue.push(arguments);
       }
-    );
-    window.fbq = n;
-    window._fbq = n;
+    };
+    if (!w._fbq) w._fbq = n;
+    n.push = n;
+    n.loaded = true;
+    n.version = '2.0';
+    n.queue = [];
+    w.fbq = n;
 
-    const s = document.createElement('script');
-    s.async = true;
-    s.src = 'https://connect.facebook.net/en_US/fbevents.js';
-    s.id = 'kf-meta-pixel-lib';
-    document.head.appendChild(s);
+    const t = document.createElement('script');
+    t.async = true;
+    t.src = 'https://connect.facebook.net/en_US/fbevents.js';
+    t.id = 'kf-meta-pixel-lib';
+    const s = document.getElementsByTagName('script')[0];
+    if (s && s.parentNode) {
+      s.parentNode.insertBefore(t, s);
+    } else {
+      document.head.appendChild(t);
+    }
   }
 
   window.__kfPixelId = pixelId;
-  window.fbq('init', pixelId);
-  window.fbq('track', 'PageView');
+  w.fbq('init', pixelId);
+  w.fbq('track', 'PageView');
 }
 
 export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
+  const pathname = usePathname();
   const [allowed, setAllowed] = useState(false);
+  const lastPathRef = useRef<string | null>(null);
 
   useEffect(() => {
     const check = () => setAllowed(hasAnalyticsConsent());
@@ -82,17 +86,18 @@ export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
   useEffect(() => {
     if (!allowed) return;
     if (settings.meta_pixel_enabled && settings.meta_pixel_id) {
-      injectMetaPixel(settings.meta_pixel_id);
+      injectOfficialMetaPixel(settings.meta_pixel_id);
+      lastPathRef.current = pathname;
       return;
     }
-    // Fallback: fetch live public settings once in case SSR HTML was ISR-cached before Pixel was enabled
     let active = true;
     fetch(`${API_BASE}/settings/public`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((live: Partial<PublicSettings> | null) => {
         if (!active || !live) return;
         if (live.meta_pixel_enabled && live.meta_pixel_id) {
-          injectMetaPixel(live.meta_pixel_id);
+          injectOfficialMetaPixel(live.meta_pixel_id);
+          lastPathRef.current = pathname;
         }
       })
       .catch(() => {});
@@ -101,10 +106,29 @@ export function AnalyticsScripts({ settings }: { settings: PublicSettings }) {
     };
   }, [allowed, settings.meta_pixel_enabled, settings.meta_pixel_id]);
 
+  // Fire single PageView on client-side route transitions (never double-fires initial mount)
+  useEffect(() => {
+    if (!allowed || !window.__kfPixelId || typeof window.fbq !== 'function') return;
+    if (lastPathRef.current === null || lastPathRef.current === pathname) return;
+    lastPathRef.current = pathname;
+    window.fbq('track', 'PageView');
+  }, [allowed, pathname]);
+
   if (!allowed) return null;
 
   return (
     <>
+      {settings.meta_pixel_enabled && settings.meta_pixel_id && (
+        <noscript>
+          <img
+            height="1"
+            width="1"
+            style={{ display: 'none' }}
+            src={`https://www.facebook.com/tr?id=${settings.meta_pixel_id}&ev=PageView&noscript=1`}
+            alt=""
+          />
+        </noscript>
+      )}
       {settings.gtm_enabled && settings.google_tag_manager_id && (
         <Script id="gtm-loader" strategy="afterInteractive">
           {`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${settings.google_tag_manager_id}');`}
