@@ -50,13 +50,15 @@ export async function generateMetadata({
       : `${product.images[0].startsWith('/') ? '' : '/'}${product.images[0]}`
     : undefined;
   return {
-    title: product.seo_title || `${product.name_bn} (${product.name}) — ৳${minPrice} থেকে`,
+    title: product.seo_title
+      ? { absolute: product.seo_title }
+      : { absolute: `${product.name_bn} — ৳${minPrice} থেকে | Khandani Food BD` },
     description: product.seo_description || product.description_bn,
     keywords,
     alternates: { canonical: `/products/${product.slug}` },
     openGraph: {
       url: `/products/${product.slug}`,
-      title: `${product.name_bn} (${product.name}) — ৳${minPrice}`,
+      title: `${product.name_bn} — ৳${minPrice} থেকে | Khandani Food BD`,
       description: product.seo_description || product.description_bn,
       images: fullOgImg ? [fullOgImg] : undefined,
     },
@@ -94,7 +96,7 @@ export default async function ProductDetailPage({
     description: product.description_en,
     sku: product.sku,
     category: product.category,
-    brand: { '@type': 'Brand', name: 'Khandani Foods' },
+    brand: { '@type': 'Brand', name: 'Khandani Food' },
     offers: {
       '@type': 'AggregateOffer',
       url: productUrl,
@@ -117,7 +119,7 @@ export default async function ProductDetailPage({
           v.stock > 0
             ? 'https://schema.org/InStock'
             : 'https://schema.org/OutOfStock',
-        seller: { '@type': 'Organization', name: 'Khandani Foods' },
+        seller: { '@type': 'Organization', name: 'Khandani Food' },
         shippingDetails: {
           '@type': 'OfferShippingDetails',
           shippingRate: {
@@ -163,6 +165,19 @@ export default async function ProductDetailPage({
       </nav>
 
       <ProductDetailClient product={product} settings={settings} />
+
+      <div className="mt-8 rounded-2xl border border-border bg-card px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-bn">
+        <span className="text-muted-foreground">
+          খাঁটি ঘানি ভাঙা সরিষার তেল চেনার সহজ ৫টি ঘরোয়া পরীক্ষা জানুন।
+        </span>
+        <Link
+          href="/guides/khati-sorisar-tel-chenar-upay"
+          prefetch={false}
+          className="font-semibold text-[#0B2E1F] dark:text-[#E3B341] underline underline-offset-4 hover:opacity-80"
+        >
+          গাইডটি পড়ুন →
+        </Link>
+      </div>
 
       {related.length > 0 && (
         <section className="mt-12">

@@ -38,6 +38,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         changeFrequency: 'weekly' as const,
         priority: 0.9,
       })),
+    { url: `${base}/guides/khati-sorisar-tel-chenar-upay`, lastModified: now, changeFrequency: 'monthly', priority: 0.7 },
     { url: `${base}/about`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
     { url: `${base}/delivery-return`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
     { url: `${base}/contact`, lastModified: now, changeFrequency: 'monthly', priority: 0.4 },
