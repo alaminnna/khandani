@@ -94,6 +94,7 @@ async fn main() {
         .route("/delivery/quote", post(routes::public::quote_delivery))
         .route("/coupons/validate", post(routes::public::validate_coupon))
         .route("/orders", post(routes::public::create_order))
+        .route("/orders/track", get(routes::public::track_order))
         // Admin Auth & Full CRUD (JWT + Owner 403 enforcement)
         .route("/admin/login", post(routes::admin::login))
         .route("/admin/auth/change-password", post(routes::admin::change_password))
@@ -128,7 +129,8 @@ async fn main() {
         .route("/admin/media/{id}/preview", get(routes::admin::preview_media))
         .route("/admin/servers", get(routes::admin::get_configured_servers))
         .route("/admin/jobs", get(routes::admin::get_jobs))
-        .route("/admin/audit-log", get(routes::admin::get_audit_log));
+        .route("/admin/audit-log", get(routes::admin::get_audit_log))
+        .route("/admin/users", get(routes::admin::list_users));
 
     let app = Router::new()
         .route("/health", get(routes::health::health_check))

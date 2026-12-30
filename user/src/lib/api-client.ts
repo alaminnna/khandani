@@ -37,7 +37,7 @@ export async function getDeliveryConfig(): Promise<DeliveryEngineConfig> {
 interface MockOrder {
   order_number: string;
   phone: string;
-  area: 'inside_dhaka' | 'outside_dhaka';
+  area: 'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka';
   subtotal: number;
   delivery_charge: number;
   total: number;
@@ -121,7 +121,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       : 0;
   const deliveryCfg = await getDeliveryConfig();
   const quote = calculateDeliveryQuote(
-    input.area === 'inside_dhaka' ? 'inside_dhaka' : 'outside_dhaka',
+    input.area,
     rawWeightKg,
     subtotal,
     deliveryCfg

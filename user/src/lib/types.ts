@@ -105,7 +105,7 @@ export interface HeroSlide {
   active: boolean;
 }
 
-export type DeliveryArea = 'inside_dhaka' | 'outside_dhaka';
+export type DeliveryArea = 'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka';
 
 export interface CreateOrderInput {
   customer_name: string;

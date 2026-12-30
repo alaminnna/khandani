@@ -701,25 +701,72 @@ pub async fn get_jobs(
     Ok(Json(json!({ "items": items })))
 }
 
-pub async fn get_audit_log(
+pub async fn list_users(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(
-        "SELECT id, actor_email, action, resource FROM audit_log ORDER BY created_at DESC LIMIT 100",
+    let rows = sqlx::query_as::<_, (String, String, String, String, String)>(
+        "SELECT id, name, email, role, CAST(created_at AS CHAR) FROM admin_users ORDER BY created_at ASC",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, actor_email, action, resource)| {
-            json!({ "id": id, "actor_email": actor_email, "action": action, "resource": resource })
+        .map(|(id, name, email, role, created_at)| {
+            let is_owner = role == "owner";
+            json!({
+                "id": id,
+                "name": name,
+                "email": email,
+                "role": role,
+                "last_login_at": created_at.replace(' ', "T") + "Z",
+                "permissions": {
+                    "orders": true,
+                    "products": true,
+                    "inventory": true,
+                    "reports": is_owner,
+                    "settings_view": is_owner,
+                    "settings_edit": is_owner
+                }
+            })
         })
         .collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!(items)))
+}
+
+pub async fn get_audit_log(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let rows = sqlx::query_as::<_, (String, Option<String>, String, String, String)>(
+        "SELECT id, actor_email, action, resource, CAST(created_at AS CHAR) FROM audit_log ORDER BY created_at DESC LIMIT 100",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err)?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, actor_email, action, resource, created_at)| {
+            let actor = actor_email.unwrap_or_else(|| "system".to_string());
+            json!({
+                "id": id,
+                "actor": actor,
+                "actor_email": actor,
+                "role": "owner",
+                "action": action,
+                "target": resource,
+                "resource": resource,
+                "ip": "-",
+                "created_at": created_at.replace(' ', "T") + "Z"
+            })
+        })
+        .collect();
+    Ok(Json(json!(items)))
 }
 
 pub async fn get_orders(
@@ -728,18 +775,35 @@ pub async fn get_orders(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String, String)>(
-        "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR), CAST(updated_at AS CHAR) \
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String)>(
+        "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR) \
          FROM orders ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
+    let item_rows = sqlx::query_as::<_, (String, String, String, String, i32, i32, i32)>(
+        "SELECT order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt FROM order_items",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut items_by_order: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+    for (order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt) in item_rows {
+        items_by_order.entry(order_id).or_default().push(json!({
+            "product_name": product_name,
+            "size": size,
+            "sku": sku,
+            "qty": qty,
+            "unit_price_bdt": unit_price_bdt,
+            "line_total_bdt": line_total_bdt
+        }));
+    }
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at, updated_at)| {
+        .map(|(id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at)| {
             let iso_created = created_at.replace(' ', "T") + "Z";
-            let iso_updated = updated_at.replace(' ', "T") + "Z";
+            let order_items = items_by_order.remove(&id).unwrap_or_default();
             json!({
                 "id": id,
                 "order_number": order_number,
@@ -758,11 +822,11 @@ pub async fn get_orders(
                 "courier": null,
                 "consignment_id": null,
                 "tracking_code": null,
-                "items": [],
+                "items": order_items,
                 "timeline": [],
                 "notes": [],
                 "created_at": iso_created,
-                "updated_at": iso_updated,
+                "updated_at": iso_created,
             })
         })
         .collect();

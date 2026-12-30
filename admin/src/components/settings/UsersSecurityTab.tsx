@@ -11,8 +11,18 @@ import { Badge, Card, Input, Label, Modal } from '@/components/ui/primitives';
 export function UsersSecurityTab({ integrations }: { integrations: IntegrationsSettings }) {
   const qc = useQueryClient();
   const [newUser, setNewUser] = useState<Partial<AdminUserAccount> | null>(null);
-  const { data: users = [] } = useQuery({ queryKey: ['admin-users'], queryFn: adminApi.getUsers });
-  const { data: auditLog = [] } = useQuery({ queryKey: ['admin-audit-log'], queryFn: adminApi.getAuditLog });
+  const { data: rawUsers = [] } = useQuery({ queryKey: ['admin-users'], queryFn: adminApi.getUsers });
+  const { data: rawAuditLog = [] } = useQuery({ queryKey: ['admin-audit-log'], queryFn: adminApi.getAuditLog });
+  const users = Array.isArray(rawUsers)
+    ? rawUsers
+    : Array.isArray((rawUsers as unknown as { items?: AdminUserAccount[] })?.items)
+    ? (rawUsers as unknown as { items: AdminUserAccount[] }).items
+    : [];
+  const auditLog = Array.isArray(rawAuditLog)
+    ? rawAuditLog
+    : Array.isArray((rawAuditLog as unknown as { items?: typeof rawAuditLog })?.items)
+    ? (rawAuditLog as unknown as { items: typeof rawAuditLog }).items
+    : [];
 
   const createMut = useMutation({
     mutationFn: adminApi.createUser,

@@ -541,6 +541,135 @@ pub async fn create_order(
     })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct TrackQuery {
+    pub order_number: String,
+    pub phone: String,
+}
+
+pub async fn track_order(
+    axum::extract::Query(q): axum::extract::Query<TrackQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiErrorBody>)> {
+    let pool = match state.pool.as_ref() {
+        Some(p) => p,
+        None => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiErrorBody {
+                    error: ApiErrorInner {
+                        code: "DB_UNAVAILABLE",
+                        message: "Database unavailable".into(),
+                    },
+                }),
+            ))
+        }
+    };
+
+    let order_no = q.order_number.trim().to_uppercase();
+    let phone: String = q.phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if order_no.is_empty() || phone.len() < 10 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "INVALID_INPUT",
+                    message: "Valid order number and phone required".into(),
+                },
+            }),
+        ));
+    }
+
+    let row = sqlx::query_as::<_, (String, String, String, String, String, i32, i32, Option<String>, Option<String>, String)>(
+        "SELECT id, order_number, status, payment_status, area, total, delivery_charge, courier, tracking_code, CAST(created_at AS CHAR) \
+         FROM orders WHERE UPPER(order_number) = ? AND phone = ? LIMIT 1",
+    )
+    .bind(&order_no)
+    .bind(&phone)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "DB_ERROR",
+                    message: e.to_string(),
+                },
+            }),
+        )
+    })?;
+
+    let Some((order_id, order_number, status, payment_status, area, total, delivery_charge, courier, tracking_code, created_at)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: ApiErrorInner {
+                    code: "NOT_FOUND",
+                    message: "এই অর্ডার নম্বর ও মোবাইল নম্বরে কোনো অর্ডার পাওয়া যায়নি।".into(),
+                },
+            }),
+        ));
+    };
+
+    let items_rows = sqlx::query_as::<_, (String, String, i32, i32)>(
+        "SELECT product_name, size, qty, unit_price_bdt FROM order_items WHERE order_id = ?",
+    )
+    .bind(&order_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let items: Vec<Value> = items_rows
+        .into_iter()
+        .map(|(product_name, size, qty, unit_price_bdt)| {
+            json!({
+                "product_name": product_name,
+                "size": size,
+                "qty": qty,
+                "unit_price_bdt": unit_price_bdt
+            })
+        })
+        .collect();
+
+    let iso_created = created_at.replace(' ', "T") + "Z";
+    let status_label = match status.as_str() {
+        "confirmed" => "অর্ডার নিশ্চিত করা হয়েছে",
+        "shipped" => "কুরিয়ারে পাঠানো হয়েছে",
+        "delivered" => "সফলভাবে ডেলিভারি হয়েছে",
+        "cancelled" => "অর্ডার বাতিল করা হয়েছে",
+        "returned" => "অর্ডার রিটার্ন হয়েছে",
+        _ => "অর্ডার গ্রহণ করা হয়েছে",
+    };
+    let mut timeline = vec![json!({
+        "status": "pending",
+        "label": "অর্ডার গ্রহণ করা হয়েছে",
+        "timestamp": iso_created
+    })];
+    if status != "pending" {
+        timeline.push(json!({
+            "status": status,
+            "label": status_label,
+            "note": tracking_code.as_ref().map(|t| format!("Tracking: {t}")),
+            "timestamp": iso_created
+        }));
+    }
+
+    Ok(Json(json!({
+        "order_number": order_number,
+        "status": status,
+        "payment_status": payment_status,
+        "area": area,
+        "total": total,
+        "delivery_charge": delivery_charge,
+        "courier": courier,
+        "tracking_code": tracking_code,
+        "created_at": iso_created,
+        "timeline": timeline,
+        "items": items
+    })))
+}
+
 /// Public cached proxy for Backblaze B2 `allPrivate` bucket images.
 /// Caches B2 auth token in memory for 12 hours and returns 1-year immutable Cache-Control
 /// so browsers / Cloudflare Edge cache aggressively with ZERO repeat B2 egress.

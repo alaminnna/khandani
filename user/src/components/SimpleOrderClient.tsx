@@ -241,7 +241,7 @@ export function SimpleOrderClient({
               setSelectedDistrictId(saved.district_id || '');
               setSelectedUpazilaId(saved.upazila_id || '');
               setSelectedLocation(saved);
-              setArea(saved.zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka');
+              setArea(saved.zone);
               setAreaSource('saved');
               restored = true;
             }
@@ -299,7 +299,7 @@ export function SimpleOrderClient({
     if (loc.district_id !== undefined) setSelectedDistrictId(loc.district_id);
     setSelectedUpazilaId(loc.upazila_id || '');
     setSelectedLocation(loc);
-    setArea(loc.zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka');
+    setArea(loc.zone);
     setAreaSource(source);
     setErrors((p) => ({ ...p, area: '' }));
     persistArea(loc);
@@ -663,8 +663,8 @@ export function SimpleOrderClient({
         zone_label_bn: quote?.zone_label_bn || '',
         zone_label_en: quote?.zone_label_en || '',
         billable_weight_kg: quote?.billable_weight_kg ?? 0,
-        subtotal,
-        delivery_charge: delivery,
+        subtotal: res.subtotal ?? subtotal,
+        delivery_charge: res.delivery_charge ?? delivery,
         total: res.total,
         payment_method: 'COD',
         items: lines.map((l) => ({

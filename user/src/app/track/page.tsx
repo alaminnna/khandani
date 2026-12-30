@@ -58,13 +58,12 @@ function TrackInner() {
         }}
         className="grid gap-3 rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-5 sm:grid-cols-5"
       >
-        <input value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder="KF-2026-1001" required className="h-11 rounded-xl border border-input bg-background px-3 text-sm sm:col-span-2" />
-        <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="01711223344" required className="h-11 rounded-xl border border-input bg-background px-3 text-sm sm:col-span-2" />
+        <input value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder={isEn ? 'Order No (e.g. KF-2026-XXXXXX)' : 'অর্ডার নম্বর (যেমন: KF-2026-XXXXXX)'} required className="h-11 rounded-xl border border-input bg-background px-3 text-sm sm:col-span-2" />
+        <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={isEn ? 'Mobile Number (01XXXXXXXXX)' : 'মোবাইল নম্বর (01XXXXXXXXX)'} required className="h-11 rounded-xl border border-input bg-background px-3 text-sm sm:col-span-2" />
         <button type="submit" className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#0B2E1F] font-bn font-semibold text-[#FBF6EC]">
           <Search className="h-4 w-4 text-[#E3B341]" /> {isEn ? 'Track' : 'দেখুন'}
         </button>
       </form>
-      <p className="text-center text-xs text-muted-foreground">Mock demo: <code>KF-2026-1001</code> / <code>01711223344</code></p>
       {err && <p className="rounded-xl bg-red-50 p-4 text-sm font-bn text-red-700">{err}</p>}
       {result && (
         <div className="rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-6 space-y-4">
