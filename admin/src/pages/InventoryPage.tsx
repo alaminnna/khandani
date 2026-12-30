@@ -36,6 +36,40 @@ export default function InventoryPage() {
   const [reason, setReason] = useState('');
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<FilterTab>('all');
+  const [lowThreshold, setLowThreshold] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('kf_low_stock_threshold_v1'));
+      return saved > 0 ? saved : 50;
+    } catch {
+      return 50;
+    }
+  });
+
+  const handleExportCsv = () => {
+    const header = ['Product', 'Category', 'Size', 'SKU', 'Stock', 'Price BDT', 'Status'];
+    const lines = [header.join(',')];
+    for (const r of filteredRows) {
+      lines.push(
+        [
+          `"${(r.product_name || '').replace(/"/g, '""')}"`,
+          `"${(r.category || '').replace(/"/g, '""')}"`,
+          `"${(r.size || '').replace(/"/g, '""')}"`,
+          `"${(r.sku || '').replace(/"/g, '""')}"`,
+          r.stock,
+          r.price_bdt,
+          r.status,
+        ].join(',')
+      );
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `khandani-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success('Inventory CSV exported');
+  };
 
   const { data, isLoading } = useQuery({
     queryKey: ['admin-inventory'],
@@ -98,8 +132,8 @@ export default function InventoryPage() {
 
   const tabs: Array<{ key: FilterTab; label: string; count: number }> = [
     { key: 'all', label: 'All Variants', count: rows.length },
-    { key: 'healthy', label: 'Healthy', count: rows.filter((r) => r.status === 'Active' && r.stock > 50).length },
-    { key: 'low', label: 'Low Stock', count: rows.filter((r) => r.status === 'Active' && r.stock <= 50).length },
+    { key: 'healthy', label: 'Healthy', count: rows.filter((r) => r.status === 'Active' && r.stock > lowThreshold).length },
+    { key: 'low', label: 'Low Stock', count: rows.filter((r) => r.status === 'Active' && r.stock <= lowThreshold).length },
     { key: 'archived', label: 'Archived', count: rows.filter((r) => r.status === 'Archived').length },
   ];
 
@@ -112,6 +146,28 @@ export default function InventoryPage() {
           <p className="text-sm text-muted-foreground">
             Track live variant stock, visual thumbnails, low-stock alerts, and adjustment logs.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs">
+            <span className="text-muted-foreground">Low threshold:</span>
+            <input
+              type="number"
+              min={1}
+              max={1000}
+              value={lowThreshold}
+              onChange={(e) => {
+                const v = Math.max(1, Number(e.target.value) || 50);
+                setLowThreshold(v);
+                try {
+                  localStorage.setItem('kf_low_stock_threshold_v1', String(v));
+                } catch {}
+              }}
+              className="w-16 rounded border border-input bg-background px-1.5 py-0.5 text-xs font-semibold tabular-nums"
+            />
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={handleExportCsv}>
+            Export CSV
+          </Button>
         </div>
       </div>
 

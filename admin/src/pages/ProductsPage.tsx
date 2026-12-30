@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { Archive, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
@@ -253,16 +254,12 @@ export default function ProductsPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setIsNew(false);
-                              setEditing({ ...p });
-                            }}
+                          <Link
+                            to={`/products/${p.id}`}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium hover:bg-muted"
                           >
                             <Edit className="h-3.5 w-3.5" /> Edit
-                          </Button>
+                          </Link>
                           <Button
                             variant="ghost"
                             size="sm"

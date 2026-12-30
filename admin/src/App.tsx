@@ -12,6 +12,7 @@ const LoginPage = lazy(() => import('@/pages/LoginPage'));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'));
 const OrdersPage = lazy(() => import('@/pages/OrdersPage'));
 const ProductsPage = lazy(() => import('@/pages/ProductsPage'));
+const ProductEditPage = lazy(() => import('@/pages/ProductEditPage'));
 const CategoriesPage = lazy(() => import('@/pages/CategoriesPage'));
 const MediaPage = lazy(() => import('@/pages/MediaPage'));
 const HeroSlidesPage = lazy(() => import('@/pages/HeroSlidesPage'));
@@ -78,6 +79,8 @@ export default function App() {
             <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
             <Route path="/reviews" element={<ProtectedRoute><ReviewsPage /></ProtectedRoute>} />
             <Route path="/products" element={<ProtectedRoute><ProductsPage /></ProtectedRoute>} />
+            <Route path="/products/new" element={<ProtectedRoute><ProductEditPage /></ProtectedRoute>} />
+            <Route path="/products/:id" element={<ProtectedRoute><ProductEditPage /></ProtectedRoute>} />
             <Route path="/categories" element={<ProtectedRoute><CategoriesPage /></ProtectedRoute>} />
             <Route path="/media" element={<ProtectedRoute><MediaPage /></ProtectedRoute>} />
             <Route path="/hero-slides" element={<ProtectedRoute><HeroSlidesPage /></ProtectedRoute>} />
