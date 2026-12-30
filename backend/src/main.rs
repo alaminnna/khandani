@@ -22,6 +22,34 @@ use tracing::info;
 use crate::config::Config;
 use crate::state::AppState;
 
+async fn public_cache_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let is_get = req.method() == Method::GET;
+    let path = req.uri().path().to_string();
+    let mut res = next.run(req).await;
+    if is_get && res.status().is_success() {
+        let is_public_read = matches!(
+            path.as_str(),
+            "/api/v1/settings"
+                | "/api/v1/settings/public"
+                | "/api/v1/settings/delivery"
+                | "/api/v1/categories"
+                | "/api/v1/products"
+                | "/api/v1/hero-slides"
+        ) || path.starts_with("/api/v1/products/")
+            || path.starts_with("/api/v1/pages/");
+        if is_public_read && !res.headers().contains_key(axum::http::header::CACHE_CONTROL) {
+            res.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=15, s-maxage=60, stale-while-revalidate=300"),
+            );
+        }
+    }
+    res
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -164,6 +192,7 @@ async fn main() {
         .route("/health", get(routes::health::health_check))
         .route("/ws/monitor", get(routes::monitor::ws_monitor))
         .nest("/api/v1", api)
+        .layer(axum::middleware::from_fn(public_cache_headers))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .layer(cors)
