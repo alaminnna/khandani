@@ -74,7 +74,7 @@ export function HeroMorph({
     ? currentCms?.secondary_button_text_en || 'Track Order'
     : currentCms?.secondary_button_text_bn || 'অর্ডার ট্র্যাক';
 
-  const parts = titleText.split(/(ঝাঁজ)/);
+  const parts = titleText.split(/(ঝাঁজ[\u09BE-\u09CD\u09D7]*র?)/);
 
   return (
     <section className="kf-hero-section relative overflow-hidden border-b border-border transition-colors duration-200">
@@ -107,7 +107,7 @@ export function HeroMorph({
             }}
           >
             {parts.map((part, i) =>
-              part === 'ঝাঁজ' ? (
+              part.startsWith('ঝাঁজ') ? (
                 <span key={i} className="relative inline-block text-[#C48F14]">
                   {part}
                   <svg
