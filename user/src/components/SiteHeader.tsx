@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Moon, ShoppingBag, Sun, Volume2, VolumeX } from 'lucide-react';
+import { Moon, Search, ShoppingBag, Sun, Volume2, VolumeX } from 'lucide-react';
 import type { Category, PublicSettings } from '@/lib/types';
 import { useCartStore } from '@/stores/cartStore';
 import { useLangStore } from '@/stores/langStore';
@@ -99,10 +99,10 @@ export function SiteHeader({
             className="h-9 w-9 sm:h-10 sm:w-10 rounded-full border border-gold-200 bg-white object-contain p-0.5 shrink-0"
           />
           <div className="leading-tight min-w-0">
-            <span className="font-display text-sm sm:text-lg font-bold text-forest-900 block truncate">
+            <span className="font-display text-sm sm:text-lg font-bold text-forest-900 dark:text-[#F8F5EE] block truncate">
               {settings.site_name}
             </span>
-            <span className="hidden sm:block font-accent-bn text-xs text-gold-700 truncate">
+            <span className="hidden sm:block font-accent-bn text-xs text-gold-700 dark:text-[#E3B341] truncate">
               {settings.site_name_bn}
             </span>
           </div>
@@ -159,6 +159,15 @@ export function SiteHeader({
               EN
             </button>
           </div>
+          {/* Quick Search Link */}
+          <Link
+            href="/products"
+            prefetch
+            aria-label={lang === 'en' ? 'Search products' : 'পণ্য খুঁজুন'}
+            className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted active:scale-95 transition-colors"
+          >
+            <Search className="h-4 w-4" />
+          </Link>
           {/* Sound + Haptic Toggle */}
           <button
             type="button"
