@@ -193,8 +193,16 @@ export const adminApi = {
     const qs = q.toString();
     return request<MediaItem[]>(`/admin/media${qs ? `?${qs}` : ''}`);
   },
-  uploadMedia: (item: { filename: string; size_bytes: number; mime_type: string; url?: string; alt?: string; width?: number; height?: number }) =>
-    request<MediaItem>('/admin/media', { method: 'POST', body: item }),
+  uploadMedia: (item: {
+    filename: string;
+    content_base64?: string;
+    size_bytes: number;
+    mime_type: string;
+    url?: string;
+    alt?: string;
+    width?: number;
+    height?: number;
+  }) => request<MediaItem & { deduped?: boolean }>('/admin/media', { method: 'POST', body: item }),
   updateMediaAlt: (id: string, alt: string) =>
     request<MediaItem>(`/admin/media/${id}`, { method: 'PATCH', body: { alt } }),
   deleteMedia: (id: string) =>

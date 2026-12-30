@@ -115,7 +115,12 @@ async fn main() {
         .route("/admin/hero-slides/{id}", axum::routing::patch(routes::admin::patch_hero_slide))
         .route("/admin/settings", get(routes::admin::get_admin_settings).patch(routes::admin::patch_settings))
         .route("/admin/delivery/settings", axum::routing::patch(routes::admin::patch_delivery_settings))
-        .route("/admin/media", get(routes::admin::list_media).post(routes::admin::upload_media))
+        .route(
+            "/admin/media",
+            get(routes::admin::list_media)
+                .post(routes::admin::upload_media)
+                .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024)),
+        )
         .route("/admin/media/{id}", axum::routing::patch(routes::admin::patch_media).delete(routes::admin::delete_media))
         .route("/admin/media/{id}/preview", get(routes::admin::preview_media))
         .route("/admin/servers", get(routes::admin::get_configured_servers))

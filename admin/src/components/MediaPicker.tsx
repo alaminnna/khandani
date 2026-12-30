@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   Eye,
@@ -7,9 +7,12 @@ import {
   FolderOpen,
   Image as ImageIcon,
   ImageOff,
+  Loader2,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
 import { assetUrl, cn } from '@/lib/utils';
 import { useIsEn } from '@/stores/langStore';
@@ -61,7 +64,10 @@ export function MediaPicker({
   compact = false,
 }: MediaPickerProps) {
   const isEn = useIsEn();
+  const qc = useQueryClient();
+  const uploadInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [previewSelected, setPreviewSelected] = useState(false);
   const [brokenSelected, setBrokenSelected] = useState(false);
   const [search, setSearch] = useState('');
@@ -124,6 +130,62 @@ export function MediaPicker({
     onChange('');
     setPreviewSelected(false);
     setBrokenSelected(false);
+  };
+
+  const handlePickerUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const allowed = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/avif',
+      'image/svg+xml',
+    ]);
+    if (!allowed.has(file.type)) {
+      toast.error(`"${file.name}" সাপোর্টেড নয় — JPG, PNG, WebP, AVIF বা SVG দিন।`);
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error(`"${file.name}" ১০ MB-এর বেশি বড়।`);
+      return;
+    }
+    setUploading(true);
+    try {
+      const content_base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+      const dims = await new Promise<{ width?: number; height?: number }>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => resolve({});
+        img.src = content_base64;
+      });
+      const res = await adminApi.uploadMedia({
+        filename: file.name,
+        content_base64,
+        size_bytes: file.size,
+        mime_type: file.type,
+        width: dims.width,
+        height: dims.height,
+      });
+      await qc.invalidateQueries({ queryKey: ['admin-media'] });
+      onChange(res.url);
+      setPreviewSelected(false);
+      setBrokenSelected(false);
+      setOpen(false);
+      toast.success(
+        res.deduped
+          ? `"${file.name}" আগেই ছিল — সিলেক্ট করা হয়েছে`
+          : `"${file.name}" আপলোড ও সিলেক্ট হয়েছে`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -246,7 +308,7 @@ export function MediaPicker({
         >
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="relative flex-1 min-w-[200px]">
+              <div className="relative flex-1 min-w-[180px]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   type="search"
@@ -259,12 +321,38 @@ export function MediaPicker({
                   className="pl-9 rounded-xl"
                 />
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                {isEn
-                  ? `${filtered.length} files · 0 images loaded until you click View`
-                  : `${filtered.length}টি ফাইল · দেখুন ক্লিক না করলে কোনো ছবি লোড হয় না`}
-              </p>
+              <Button
+                type="button"
+                size="sm"
+                className="rounded-xl shrink-0"
+                disabled={uploading}
+                onClick={() => uploadInputRef.current?.click()}
+              >
+                {uploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {uploading
+                  ? isEn ? 'Uploading...' : 'আপলোড হচ্ছে...'
+                  : isEn ? 'Upload New' : 'নতুন আপলোড'}
+              </Button>
+              <input
+                ref={uploadInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/svg+xml"
+                className="hidden"
+                onChange={(e) => {
+                  void handlePickerUpload(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              {isEn
+                ? `${filtered.length} files · 0 images loaded until you click View`
+                : `${filtered.length}টি ফাইল · দেখুন ক্লিক না করলে কোনো ছবি লোড হয় না`}
+            </p>
 
             {allowEmpty && (
               <button

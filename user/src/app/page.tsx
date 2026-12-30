@@ -11,26 +11,21 @@ export default async function HomePage() {
     getActiveProducts(),
     getPublicSettings(),
   ]);
-  const mainSlide = slides[0];
+  const activeSlides = slides.filter((s) => s.active !== false);
+  const mainSlide = activeSlides[0];
 
-  const heroItems = [
-    {
-      image: mainSlide?.image || '/images/202612291111_hero-banner_optimized.webp',
-      alt: 'Khandani Foods cold-pressed mustard oil hero banner',
-    },
-    {
-      image: '/images/202611221654_Golden_mustard_field_and_rural_village.png',
-      alt: 'Golden mustard fields in rural Bangladesh',
-    },
-    {
-      image: '/images/202611170946_premiumDates.jpg',
-      alt: 'Khandani Foods handpicked premium dates',
-    },
-    {
-      image: '/images/202611181036_product-5l-card.webp',
-      alt: 'Khandani Mustard Oil 5L family jar',
-    },
-  ];
+  const heroItems =
+    activeSlides.length > 0
+      ? activeSlides.map((s) => ({
+          image: s.image || '/images/202612291111_hero-banner_optimized.webp',
+          alt: s.title_en || s.title_bn || 'Khandani Foods hero banner',
+        }))
+      : [
+          {
+            image: '/images/202612291111_hero-banner_optimized.webp',
+            alt: 'Khandani Foods cold-pressed mustard oil hero banner',
+          },
+        ];
 
   return (
     <div className="animate-page-enter bg-background">

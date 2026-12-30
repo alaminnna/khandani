@@ -81,11 +81,6 @@ export default function MediaPage() {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['admin-media'] });
 
-  const uploadMut = useMutation({
-    mutationFn: adminApi.uploadMedia,
-    onSuccess: refresh,
-  });
-
   const altMut = useMutation({
     mutationFn: ({ id, alt }: { id: string; alt: string }) =>
       adminApi.updateMediaAlt(id, alt),
@@ -170,54 +165,66 @@ export default function MediaPage() {
       }
 
       const taskId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setUploads((prev) => [...prev, { id: taskId, name: file.name, progress: 25 }]);
+      setUploads((prev) => [...prev, { id: taskId, name: file.name, progress: 15 }]);
 
-      const objectUrl = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        setUploads((prev) =>
-          prev.map((u) => (u.id === taskId ? { ...u, progress: 85 } : u))
-        );
-        uploadMut.mutate(
-          {
+      const readFileAsBase64 = (f: File) =>
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(f);
+        });
+
+      const getDims = (dataUrl: string) =>
+        new Promise<{ width?: number; height?: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+          img.onerror = () => resolve({});
+          img.src = dataUrl;
+        });
+
+      void (async () => {
+        try {
+          const content_base64 = await readFileAsBase64(file);
+          setUploads((prev) =>
+            prev.map((u) => (u.id === taskId ? { ...u, progress: 55 } : u))
+          );
+          const { width, height } = await getDims(content_base64);
+          setUploads((prev) =>
+            prev.map((u) => (u.id === taskId ? { ...u, progress: 80 } : u))
+          );
+
+          const res = await adminApi.uploadMedia({
             filename: file.name,
+            content_base64,
             size_bytes: file.size,
             mime_type: file.type,
-            url: objectUrl,
             alt: uploadAlt.trim(),
-            width: img.naturalWidth,
-            height: img.naturalHeight,
-          },
-          {
-            onSuccess: () => {
-              toast.success(`Uploaded "${file.name}"`);
-              setUploads((prev) => prev.filter((u) => u.id !== taskId));
-            },
-            onError: () => {
-              toast.error(`Failed to upload "${file.name}"`);
-              setUploads((prev) => prev.filter((u) => u.id !== taskId));
-            },
+            width,
+            height,
+          });
+          setUploads((prev) => prev.filter((u) => u.id !== taskId));
+          if (res.deduped) {
+            toast.info(
+              isEn
+                ? `"${file.name}" already exists — reused existing file.`
+                : `"${file.name}" আগেই আছে — অতিরিক্ত স্টোরেজ খরচ হয়নি।`
+            );
+          } else {
+            toast.success(
+              isEn ? `Uploaded "${file.name}" to B2` : `"${file.name}" B2-তে আপলোড হয়েছে`
+            );
           }
-        );
-      };
-      img.onerror = () => {
-        uploadMut.mutate(
-          {
-            filename: file.name,
-            size_bytes: file.size,
-            mime_type: file.type,
-            url: objectUrl,
-            alt: uploadAlt.trim(),
-          },
-          {
-            onSuccess: () => {
-              toast.success(`Uploaded "${file.name}"`);
-              setUploads((prev) => prev.filter((u) => u.id !== taskId));
-            },
-          }
-        );
-      };
-      img.src = objectUrl;
+          await refresh();
+        } catch (err) {
+          setUploads((prev) => prev.filter((u) => u.id !== taskId));
+          toast.error(
+            err instanceof Error
+              ? `Failed "${file.name}": ${err.message}`
+              : `Failed to upload "${file.name}"`
+          );
+        }
+      })();
     });
   };
 
