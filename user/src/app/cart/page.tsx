@@ -32,7 +32,7 @@ export default function CartPage() {
           {items.map((item) => (
             <div key={item.variant_id} className="flex gap-4 rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-4">
               <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-[#EFE7D6]">
-                <Image src={assetUrl(item.image)} alt={isEn ? item.name : item.name_bn} fill sizes="80px" className="object-cover" />
+                <Image src={assetUrl(item.image)} alt={isEn ? item.name : item.name_bn} fill sizes="80px" className="object-contain bg-[#F7F0DD]" />
               </div>
               <div className="flex flex-1 flex-col">
                 <div className="flex justify-between">

@@ -15,7 +15,7 @@ export function ProductCard({ product }: { product: Product }) {
   const lang = useLangStore((s) => s.lang);
   const isEn = lang === 'en';
   const v = product.variants[0];
-  const img = v?.image || product.images[0] || '/images/202611181035_product-1l-card.png';
+  const img = v?.image || product.images[0] || '/images/oil-all-variants.webp';
   const alt = product.image_alts?.[img] || `${product.name} ${product.name_bn}`;
   const discount =
     v?.compare_at_bdt && v.compare_at_bdt > v.price_bdt
@@ -27,14 +27,14 @@ export function ProductCard({ product }: { product: Product }) {
       <Link
         href={`/products/${product.slug}`}
         prefetch
-        className="relative aspect-[4/3] w-full overflow-hidden bg-[#EFE7D6] block"
+        className="relative aspect-square w-full overflow-hidden bg-[#F7F0DD] block"
       >
         <Image
           src={assetUrl(img)}
           alt={alt}
           fill
           sizes="(max-width: 767px) 50vw, (max-width: 1023px) 33vw, 25vw"
-          className="object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+          className="object-contain"
         />
         {discount > 0 && (
           <span className="absolute left-2 top-2 rounded-full bg-[#0B2E1F] px-2 py-0.5 text-[10px] font-bold text-[#E3B341] shadow-sm tabular-nums">

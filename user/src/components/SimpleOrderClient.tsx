@@ -610,7 +610,7 @@ export function SimpleOrderClient({
                       alt={`${isEn ? directProduct!.name : directProduct!.name_bn} ${directVariant!.size}`}
                       fill
                       sizes="96px"
-                      className="object-cover"
+                      className="object-contain bg-[#F7F0DD]"
                     />
                   </div>
                   <div className="min-w-0">
@@ -688,7 +688,7 @@ export function SimpleOrderClient({
                         alt={isEn ? i.name : i.name_bn}
                         fill
                         sizes="48px"
-                        className="object-cover"
+                        className="object-contain bg-[#F7F0DD]"
                       />
                     </div>
                     <div className="flex-1 min-w-0">

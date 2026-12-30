@@ -243,7 +243,7 @@ export function ProductDetailClient({
                   key={img}
                   onDoubleClick={() => setZoomOpen(true)}
                   onClick={() => setZoomOpen(true)}
-                  className="relative aspect-[4/3] w-full shrink-0 snap-center cursor-zoom-in bg-muted"
+                  className="relative aspect-square w-full shrink-0 snap-center cursor-zoom-in bg-[#F7F0DD]"
                 >
                   <Image
                     src={assetUrl(img)}
@@ -251,7 +251,7 @@ export function ProductDetailClient({
                     fill
                     priority={i === 0}
                     sizes="(max-width: 1023px) 100vw, 50vw"
-                    className="object-cover"
+                    className="object-contain"
                   />
                 </div>
               ))}
@@ -312,18 +312,18 @@ export function ProductDetailClient({
                   type="button"
                   onClick={() => scrollToSlide(i)}
                   className={cn(
-                    'relative h-16 w-20 sm:h-20 sm:w-24 shrink-0 overflow-hidden rounded-xl border-2 transition-all',
+                    'relative h-16 w-16 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-[#F7F0DD] transition-all',
                     activeSlide === i
                       ? 'border-gold-600 ring-2 ring-gold-200'
-                      : 'border-border opacity-70 hover:opacity-100'
+                      : 'border-border opacity-75 hover:opacity-100'
                   )}
                 >
                   <Image
                     src={assetUrl(img)}
                     alt={`${product.name} thumbnail ${i + 1}`}
                     fill
-                    sizes="96px"
-                    className="object-cover"
+                    sizes="80px"
+                    className="object-contain"
                   />
                 </button>
               ))}
