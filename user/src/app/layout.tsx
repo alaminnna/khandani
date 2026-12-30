@@ -44,7 +44,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(baseUrl),
     title: {
-      default: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      default: 'Khandani Food BD | খানদানী ফুড — খাঁটি ঘানি সরিষার তেল',
       template: `%s | Khandani Food BD`,
     },
     description:
@@ -73,7 +73,7 @@ export async function generateMetadata(): Promise<Metadata> {
       url: baseUrl,
       locale: 'bn_BD',
       siteName: 'Khandani Food BD',
-      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি ঘানি সরিষার তেল',
       description:
         'Khandani Food BD (khandanifood.bd) — খানদানী ফুড। ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L), সারা দেশে ক্যাশ অন ডেলিভারি।',
       images: [
@@ -89,7 +89,7 @@ export async function generateMetadata(): Promise<Metadata> {
       card: 'summary_large_image',
       site: '@khandanifood',
       creator: '@khandanifood',
-      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+      title: 'Khandani Food BD | খানদানী ফুড — খাঁটি ঘানি সরিষার তেল',
       description:
         'Khandani Food BD (khandanifood.bd) — খাঁটি ঘানি ভাঙা সরিষার তেল (1L/2L/5L), সারা দেশে ক্যাশ অন ডেলিভারি।',
       images: ['/images/og-khandani.jpg'],

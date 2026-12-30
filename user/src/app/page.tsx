@@ -8,7 +8,7 @@ export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: {
-    absolute: 'Khandani Food BD | খানদানী ফুড — খাঁটি সরিষার তেল | khandanifood.bd',
+    absolute: 'Khandani Food BD | খানদানী ফুড — খাঁটি ঘানি সরিষার তেল',
   },
   description:
     'Khandani Food BD (khandanifood.bd) — খানদানী ফুড। ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L), আসল ঝাঁজ ও ঘ্রাণ, সারা দেশে ক্যাশ অন ডেলিভারি।',
