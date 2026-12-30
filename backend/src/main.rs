@@ -128,8 +128,11 @@ async fn main() {
             "/admin/products/{id}",
             axum::routing::patch(routes::admin::patch_product).delete(routes::admin::delete_product),
         )
-        .route("/admin/categories", get(routes::admin::list_categories))
-        .route("/admin/categories/{id}", axum::routing::patch(routes::admin::patch_category))
+        .route("/admin/categories", get(routes::admin::list_categories).post(routes::admin::create_category))
+        .route(
+            "/admin/categories/{id}",
+            axum::routing::patch(routes::admin::patch_category).delete(routes::admin::delete_category),
+        )
         .route("/admin/coupons", get(routes::admin::list_coupons).post(routes::admin::create_coupon))
         .route(
             "/admin/coupons/{id}",

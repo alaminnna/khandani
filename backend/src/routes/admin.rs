@@ -652,19 +652,100 @@ pub async fn list_categories(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _c = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool)>(
-        "SELECT id, name, name_bn, slug, sort, show_on_website FROM categories ORDER BY sort ASC",
+    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool, i64)>(
+        "SELECT c.id, c.name, c.name_bn, c.slug, c.sort, c.show_on_website, \
+         (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) \
+         FROM categories c ORDER BY c.sort ASC",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, name_bn, slug, sort, show_on_website)| {
-            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show_on_website })
+        .map(|(id, name, name_bn, slug, sort, show_on_website, product_count)| {
+            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show_on_website, "product_count": product_count })
         })
         .collect();
     Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct CreateCategoryInput {
+    pub name: String,
+    pub name_bn: Option<String>,
+    pub slug: Option<String>,
+    pub sort: Option<i32>,
+    pub show_on_website: Option<bool>,
+    pub image: Option<String>,
+}
+
+pub async fn create_category(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<CreateCategoryInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let id = format!("cat-{}", &Uuid::new_v4().to_string()[..8]);
+    let name = body.name.trim().to_string();
+    let name_bn = body.name_bn.unwrap_or_else(|| name.clone());
+    let slug = body
+        .slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase().replace(' ', "-"))
+        .unwrap_or_else(|| name.to_lowercase().replace(' ', "-"));
+    let sort = body.sort.unwrap_or(10);
+    let show = body.show_on_website.unwrap_or(true);
+
+    sqlx::query(
+        "INSERT INTO categories (id, name, name_bn, slug, image, sort, show_on_website) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&name)
+    .bind(&name_bn)
+    .bind(&slug)
+    .bind(&body.image)
+    .bind(sort)
+    .bind(show)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "create", &format!("categories/{id}"), json!({ "name": name })).await;
+    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show, "product_count": 0 })))
+}
+
+pub async fn delete_category(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let cnt: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM products WHERE category_id = ?")
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+
+    if cnt.0 > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": {
+                    "code": "CATEGORY_HAS_PRODUCTS",
+                    "message": format!("Cannot delete category: {} product(s) still attached. Move or delete them first.", cnt.0)
+                }
+            })),
+        ));
+    }
+
+    sqlx::query("DELETE FROM categories WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+    write_audit(pool, &claims, "delete", &format!("categories/{id}"), json!({})).await;
+    Ok(Json(json!({ "deleted": true })))
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Archive, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
 import { assetUrl, formatBdt } from '@/lib/utils';
@@ -40,6 +40,8 @@ export default function ProductsPage() {
   const [revealedProductIds, setRevealedProductIds] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'Active' | 'Archived' | 'All'>('Active');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['admin-products'],
@@ -115,6 +117,40 @@ export default function ProductsPage() {
         </Button>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs font-semibold">
+          {(['Active', 'Archived', 'All'] as const).map((tab) => {
+            const count =
+              tab === 'All'
+                ? products.length
+                : products.filter((x) => x.status === tab).length;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setStatusFilter(tab)}
+                className={`rounded-lg px-3 py-1.5 transition-colors ${
+                  statusFilter === tab
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {tab} ({count})
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search name, BN, SKU..."
+            className="pl-9"
+          />
+        </div>
+      </div>
+
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -136,7 +172,18 @@ export default function ProductsPage() {
                   </td>
                 </tr>
               ) : (
-                products.map((p) => {
+                products
+                  .filter((p) => (statusFilter === 'All' ? true : p.status === statusFilter))
+                  .filter((p) => {
+                    const q = searchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      p.name.toLowerCase().includes(q) ||
+                      (p.name_bn || '').includes(searchQuery.trim()) ||
+                      (p.sku || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((p) => {
                   const variants = Array.isArray(p.variants) ? p.variants : [];
                   const images = Array.isArray(p.images) ? p.images : [];
                   const prices = variants.map((v) => v.price_bdt);
