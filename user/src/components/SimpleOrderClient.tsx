@@ -153,6 +153,7 @@ export function SimpleOrderClient({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchHighlight, setSearchHighlight] = useState(-1);
   const [divisionSelected, setDivisionSelected] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoHint, setGeoHint] = useState('');
@@ -827,209 +828,294 @@ export function SimpleOrderClient({
               </p>
             )}
 
-            {/* Inline BN+EN Search Box (hides cleanly once user selects a division) */}
-            {!divisionSelected && (
-              <div ref={searchWrapRef} className="relative">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onFocus={() => setSearchOpen(true)}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setSearchOpen(true);
-                  }}
-                  placeholder={
-                    isEn
-                      ? 'Quick search — Mirpur, Savar, Chattogram...'
-                      : 'এলাকা খুঁজুন — মিরপুর, সাভার, চট্টগ্রাম...'
-                  }
-                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] pl-10 pr-9 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
+            {/* Always-Visible BN+EN Search Box (NEVER hides after selection!) */}
+            <div ref={searchWrapRef} className="relative">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
+              <input
+                type="text"
+                role="combobox"
+                aria-expanded={searchOpen && searchResults.length > 0}
+                aria-autocomplete="list"
+                value={searchQuery}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchOpen(true);
+                  setSearchHighlight(-1);
+                }}
+                onKeyDown={(e) => {
+                  if (!searchOpen || searchResults.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSearchHighlight((i) => (i + 1) % searchResults.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSearchHighlight((i) => (i <= 0 ? searchResults.length - 1 : i - 1));
+                  } else if (e.key === 'Enter' && searchHighlight >= 0) {
+                    e.preventDefault();
+                    const picked = searchResults[searchHighlight];
+                    if (picked) {
+                      applyLocation(picked, 'manual');
+                      setDivisionSelected(false);
                       setSearchQuery('');
                       setSearchOpen(false);
+                      setSearchHighlight(-1);
+                    }
+                  } else if (e.key === 'Escape') {
+                    setSearchOpen(false);
+                    setSearchHighlight(-1);
+                  }
+                }}
+                placeholder={
+                  isEn
+                    ? 'Search area — Mirpur, Savar, Chattogram...'
+                    : 'এলাকা খুঁজুন — মিরপুর, সাভার, চট্টগ্রাম...'
+                }
+                className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] pl-10 pr-9 text-[15px] font-bn text-[#0B2E1F] placeholder:text-[#6B6F65] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                    setSearchHighlight(-1);
+                  }}
+                  aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[#5B6056] hover:bg-[#F3ECDD]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+
+              {searchOpen && searchQuery.trim().length > 0 && searchResults.length > 0 && (
+                <div
+                  role="listbox"
+                  className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-64 overflow-y-auto divide-y divide-[#E6DAC6] rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] shadow-xl"
+                >
+                  {searchResults.map((item, idx) => {
+                    const q = calculateDeliveryQuote(item.zone, rawWeightKg, subtotal);
+                    const highlighted = idx === searchHighlight;
+                    return (
+                      <button
+                        key={`${item.district_id}-${item.upazila_id || 'd'}`}
+                        type="button"
+                        role="option"
+                        aria-selected={highlighted}
+                        onMouseEnter={() => setSearchHighlight(idx)}
+                        onClick={() => {
+                          applyLocation(item, 'manual');
+                          setDivisionSelected(false);
+                          setSearchQuery('');
+                          setSearchOpen(false);
+                          setSearchHighlight(-1);
+                        }}
+                        className={cn(
+                          'flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors',
+                          highlighted ? 'bg-[#F3ECDD]' : 'hover:bg-[#F3ECDD]'
+                        )}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MapPin className="h-4 w-4 shrink-0 text-[#A36F0D]" />
+                          <div className="min-w-0">
+                            <p className="font-bn text-sm font-semibold text-[#0B2E1F] truncate">
+                              {isEn ? item.label_en : `${item.label_bn} (${item.label_en})`}
+                            </p>
+                            <p className="font-bn text-[11px] text-[#5B6056]">
+                              {isEn ? q.zone_label_en : q.zone_label_bn}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
+                          {q.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(q.customer_charge)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* State D: Selected Area Summary Chip (with বদলান/Change reset to State A) */}
+            {selectedLocation && !searchQuery.trim() && (
+              <div className="animate-fade-up flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-700/25 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-bn text-[#0B2E1F]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin className="h-4 w-4 shrink-0 text-[#0B2E1F]" />
+                  <div className="min-w-0">
+                    <p className="font-bold truncate">
+                      {isEn ? selectedLocation.label_en : selectedLocation.label_bn}
+                    </p>
+                    {quote && (
+                      <p className="text-[11px] text-[#3D423A]">
+                        {isEn ? quote.zone_label_en : quote.zone_label_bn} ·{' '}
+                        <span className="font-bold tabular-nums">
+                          {quote.is_free
+                            ? isEn ? 'FREE' : 'ফ্রি ডেলিভারি'
+                            : formatBdt(quote.customer_charge)}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedLocation(null);
+                    setArea(null);
+                    setAreaSource(null);
+                    setSelectedDivisionId('');
+                    setSelectedDistrictId('');
+                    setSelectedUpazilaId('');
+                    setDivisionSelected(false);
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                    setSearchHighlight(-1);
+                  }}
+                  className="shrink-0 rounded-lg border border-[#0B2E1F]/20 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2E1F] hover:bg-[#F3ECDD] transition-colors"
+                >
+                  {isEn ? 'Change' : 'বদলান'}
+                </button>
+              </div>
+            )}
+
+            {/* Progressive Cascading Selectors:
+                State A: Division ONLY
+                State B: Division selected -> District -> Upazila (smooth expand)
+                State C: While typing in search -> District & Upazila HIDDEN */}
+            {!searchQuery.trim() && (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label htmlFor="ord-division" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                    {isEn ? 'Division *' : 'বিভাগ *'}
+                  </label>
+                  <select
+                    id="ord-division"
+                    value={selectedDivisionId}
+                    onChange={(e) => {
+                      const divId = e.target.value;
+                      setSelectedDivisionId(divId);
+                      setDivisionSelected(Boolean(divId));
+                      setSelectedDistrictId('');
+                      setSelectedUpazilaId('');
+                      setSelectedLocation(null);
+                      setArea(null);
+                      setAreaSource('manual');
                     }}
-                    aria-label={isEn ? 'Clear search' : 'সার্চ মুছুন'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-[#5B6056] hover:bg-[#F3ECDD]"
+                    disabled={!geoLoaded}
+                    className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-60"
                   >
-                    <X className="h-4 w-4" />
-                  </button>
+                    <option value="">{isEn ? 'Select Division' : 'বিভাগ বাছুন'}</option>
+                    {divisions.map((div) => (
+                      <option key={div.id} value={div.id}>
+                        {isEn ? div.name : `${div.bn_name} (${div.name})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedDivisionId && divisionSelected && (
+                  <div className="animate-fade-up space-y-1">
+                    <label htmlFor="ord-district" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                      {isEn ? 'District *' : 'জেলা *'}
+                    </label>
+                    <select
+                      id="ord-district"
+                      value={selectedDistrictId}
+                      disabled={!geoLoaded}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSelectedDistrictId(id);
+                        setSelectedUpazilaId('');
+                        const d = districtMap.get(id);
+                        if (d) {
+                          const zone = resolveZoneFromGeo(d.name);
+                          applyLocation(
+                            {
+                              label_bn: d.bn_name,
+                              label_en: d.name,
+                              zone,
+                              division_id: d.division_id,
+                              district_id: d.id,
+                              district_name: d.name,
+                            },
+                            'manual'
+                          );
+                        } else {
+                          setSelectedLocation(null);
+                          setArea(null);
+                        }
+                      }}
+                      className={cn(
+                        'h-12 w-full rounded-xl border bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441]',
+                        errors.area && !selectedDistrictId ? 'border-red-500' : 'border-[#E6DAC6]'
+                      )}
+                    >
+                      <option value="">{isEn ? 'Select District' : 'জেলা বাছুন'}</option>
+                      {filteredDistricts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {isEn ? d.name : `${d.bn_name} (${d.name})`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
 
-                {searchOpen && searchResults.length > 0 && (
-                  <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-64 overflow-y-auto divide-y divide-[#E6DAC6] rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] shadow-xl">
-                    {searchResults.map((item) => {
-                      const q = calculateDeliveryQuote(item.zone, rawWeightKg, subtotal);
-                      return (
-                        <button
-                          key={`${item.district_id}-${item.upazila_id || 'd'}`}
-                          type="button"
-                          onClick={() => {
-                            applyLocation(item, 'manual');
-                            setSearchQuery('');
-                            setSearchOpen(false);
-                          }}
-                          className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left hover:bg-[#F3ECDD] transition-colors"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <MapPin className="h-4 w-4 shrink-0 text-[#A36F0D]" />
-                            <div className="min-w-0">
-                              <p className="font-bn text-sm font-semibold text-[#0B2E1F] truncate">
-                                {isEn ? item.label_en : `${item.label_bn} (${item.label_en})`}
-                              </p>
-                              <p className="font-bn text-[11px] text-[#5B6056]">
-                                {isEn ? q.zone_label_en : q.zone_label_bn}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
-                            {q.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(q.customer_charge)}
-                          </span>
-                        </button>
-                      );
-                    })}
+                {selectedDistrictId && divisionSelected && (
+                  <div className="animate-fade-up space-y-1">
+                    <label htmlFor="ord-upazila" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
+                      {isEn ? 'Upazila / City' : 'উপজেলা / সিটি'}
+                    </label>
+                    <select
+                      id="ord-upazila"
+                      value={selectedUpazilaId}
+                      disabled={!geoLoaded}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setSelectedUpazilaId(id);
+                        const d = districtMap.get(selectedDistrictId);
+                        if (!d) return;
+                        const u = filteredUpazilas.find((x) => x.id === id);
+                        if (u) {
+                          applyLocation(
+                            {
+                              label_bn: `${u.bn_name}, ${d.bn_name}`,
+                              label_en: `${u.name}, ${d.name}`,
+                              zone: resolveZoneFromGeo(d.name, u.name),
+                              division_id: d.division_id,
+                              district_id: d.id,
+                              upazila_id: u.id,
+                              district_name: d.name,
+                              upazila_name: u.name,
+                            },
+                            'manual'
+                          );
+                        } else {
+                          applyLocation(
+                            {
+                              label_bn: d.bn_name,
+                              label_en: d.name,
+                              zone: resolveZoneFromGeo(d.name),
+                              division_id: d.division_id,
+                              district_id: d.id,
+                              district_name: d.name,
+                            },
+                            'manual'
+                          );
+                        }
+                      }}
+                      className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441]"
+                    >
+                      <option value="">{isEn ? 'Select Upazila (optional)' : 'উপজেলা বাছুন (ঐচ্ছিক)'}</option>
+                      {filteredUpazilas.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {isEn ? u.name : `${u.bn_name} (${u.name})`}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
               </div>
             )}
-
-            {/* Inline Cascading Division -> District -> Upazila Dropdowns */}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <label htmlFor="ord-division" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
-                  {isEn ? 'Division *' : 'বিভাগ *'}
-                </label>
-                <select
-                  id="ord-division"
-                  value={selectedDivisionId}
-                  onChange={(e) => {
-                    const divId = e.target.value;
-                    setSelectedDivisionId(divId);
-                    setDivisionSelected(Boolean(divId));
-                    if (divId) {
-                      setSearchQuery('');
-                      setSearchOpen(false);
-                    }
-                    setSelectedDistrictId('');
-                    setSelectedUpazilaId('');
-                    setSelectedLocation(null);
-                    setArea(null);
-                    setAreaSource('manual');
-                  }}
-                  disabled={!geoLoaded}
-                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-60"
-                >
-                  <option value="">{isEn ? 'Select Division' : 'বিভাগ বাছুন'}</option>
-                  {divisions.map((div) => (
-                    <option key={div.id} value={div.id}>
-                      {isEn ? div.name : `${div.bn_name} (${div.name})`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="ord-district" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
-                  {isEn ? 'District *' : 'জেলা *'}
-                </label>
-                <select
-                  id="ord-district"
-                  value={selectedDistrictId}
-                  disabled={!selectedDivisionId || !geoLoaded}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSelectedDistrictId(id);
-                    setSelectedUpazilaId('');
-                    const d = districtMap.get(id);
-                    if (d) {
-                      const zone = resolveZoneFromGeo(d.name);
-                      applyLocation(
-                        {
-                          label_bn: d.bn_name,
-                          label_en: d.name,
-                          zone,
-                          division_id: d.division_id,
-                          district_id: d.id,
-                          district_name: d.name,
-                        },
-                        'manual'
-                      );
-                    } else {
-                      setSelectedLocation(null);
-                      setArea(null);
-                    }
-                  }}
-                  className={cn(
-                    'h-12 w-full rounded-xl border bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-55',
-                    errors.area && !selectedDistrictId ? 'border-red-500' : 'border-[#E6DAC6]'
-                  )}
-                >
-                  <option value="">{isEn ? 'Select District' : 'জেলা বাছুন'}</option>
-                  {filteredDistricts.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {isEn ? d.name : `${d.bn_name} (${d.name})`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="ord-upazila" className="block font-bn text-xs font-semibold text-[#0B2E1F]">
-                  {isEn ? 'Upazila / City' : 'উপজেলা / সিটি'}
-                </label>
-                <select
-                  id="ord-upazila"
-                  value={selectedUpazilaId}
-                  disabled={!selectedDistrictId || !geoLoaded}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSelectedUpazilaId(id);
-                    const d = districtMap.get(selectedDistrictId);
-                    if (!d) return;
-                    const u = filteredUpazilas.find((x) => x.id === id);
-                    if (u) {
-                      applyLocation(
-                        {
-                          label_bn: `${u.bn_name}, ${d.bn_name}`,
-                          label_en: `${u.name}, ${d.name}`,
-                          zone: resolveZoneFromGeo(d.name, u.name),
-                          division_id: d.division_id,
-                          district_id: d.id,
-                          upazila_id: u.id,
-                          district_name: d.name,
-                          upazila_name: u.name,
-                        },
-                        'manual'
-                      );
-                    } else {
-                      applyLocation(
-                        {
-                          label_bn: d.bn_name,
-                          label_en: d.name,
-                          zone: resolveZoneFromGeo(d.name),
-                          division_id: d.division_id,
-                          district_id: d.id,
-                          district_name: d.name,
-                        },
-                        'manual'
-                      );
-                    }
-                  }}
-                  className="h-12 w-full rounded-xl border border-[#E6DAC6] bg-[#FBF6EC] px-3 text-sm font-bn text-[#0B2E1F] focus:outline-none focus:ring-2 focus:ring-[#D9A441] disabled:opacity-55"
-                >
-                  <option value="">{isEn ? 'Select Upazila (optional)' : 'উপজেলা বাছুন (ঐচ্ছিক)'}</option>
-                  {filteredUpazilas.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {isEn ? u.name : `${u.bn_name} (${u.name})`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
 
             {errors.area && <p className="font-bn text-xs text-red-600">{errors.area}</p>}
 
