@@ -728,16 +728,42 @@ pub async fn get_orders(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32)>(
-        "SELECT id, order_number, customer_name, phone, status, total FROM orders ORDER BY created_at DESC LIMIT 50",
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String, String)>(
+        "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR), CAST(updated_at AS CHAR) \
+         FROM orders ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, order_number, customer_name, phone, status, total)| {
-            json!({ "id": id, "order_number": order_number, "customer_name": customer_name, "phone": phone, "status": status, "total": total })
+        .map(|(id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at, updated_at)| {
+            let iso_created = created_at.replace(' ', "T") + "Z";
+            let iso_updated = updated_at.replace(' ', "T") + "Z";
+            json!({
+                "id": id,
+                "order_number": order_number,
+                "customer_id": phone,
+                "customer_name": customer_name,
+                "phone": phone,
+                "address": address,
+                "area": area,
+                "status": status,
+                "payment_status": "unpaid",
+                "payment_method": "cod",
+                "subtotal": subtotal,
+                "delivery_charge": delivery_charge,
+                "total": total,
+                "note": "",
+                "courier": null,
+                "consignment_id": null,
+                "tracking_code": null,
+                "items": [],
+                "timeline": [],
+                "notes": [],
+                "created_at": iso_created,
+                "updated_at": iso_updated,
+            })
         })
         .collect();
     Ok(Json(json!({ "items": items, "total": items.len() })))
@@ -916,9 +942,11 @@ pub async fn get_inventory(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, i32, i32, Option<String>)>(
-        "SELECT v.id, p.id, p.name, v.size, v.sku, v.price_bdt, v.stock, v.image \
-         FROM product_variants v JOIN products p ON p.id = v.product_id \
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, Option<String>)>(
+        "SELECT v.id, p.id, p.name, COALESCE(c.name, ''), p.status, v.size, v.sku, v.price_bdt, v.stock, v.image \
+         FROM product_variants v \
+         JOIN products p ON p.id = v.product_id \
+         LEFT JOIN categories c ON c.id = p.category_id \
          ORDER BY p.name ASC, v.price_bdt ASC",
     )
     .fetch_all(pool)
@@ -927,11 +955,13 @@ pub async fn get_inventory(
 
     let out_rows: Vec<Value> = rows
         .into_iter()
-        .map(|(variant_id, product_id, product_name, size, sku, price_bdt, stock, image)| {
+        .map(|(variant_id, product_id, product_name, category, status, size, sku, price_bdt, stock, image)| {
             json!({
                 "variant_id": variant_id,
                 "product_id": product_id,
                 "product_name": product_name,
+                "category": category,
+                "status": status,
                 "size": size,
                 "sku": sku,
                 "price_bdt": price_bdt,
@@ -941,6 +971,156 @@ pub async fn get_inventory(
         })
         .collect();
     Ok(Json(json!({ "rows": out_rows, "adjustments": [] })))
+}
+
+pub async fn get_courier_status(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let (active_orders,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM orders WHERE status IN ('confirmed', 'shipped')")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+    Ok(Json(json!({
+        "default_courier": "steadfast",
+        "couriers": [
+            {
+                "provider": "steadfast",
+                "label": "Steadfast Courier",
+                "connected": false,
+                "api_key_masked": "",
+                "balance_bdt": 0,
+                "active_consignments": active_orders,
+                "success_rate": 0,
+                "is_default": true
+            },
+            {
+                "provider": "pathao",
+                "label": "Pathao Courier",
+                "connected": false,
+                "api_key_masked": "",
+                "balance_bdt": 0,
+                "active_consignments": 0,
+                "success_rate": 0,
+                "is_default": false
+            }
+        ],
+        "consignments": []
+    })))
+}
+
+pub async fn get_reports_summary(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let (total_orders, total_revenue): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or((0, 0));
+    let series_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT CAST(DATE(created_at) AS CHAR), CAST(COALESCE(SUM(total), 0) AS SIGNED), COUNT(*) \
+         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) \
+         GROUP BY DATE(created_at) ORDER BY DATE(created_at) ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let sales_by_day: Vec<Value> = series_rows
+        .into_iter()
+        .map(|(date, sales, orders)| json!({ "date": date, "sales": sales, "orders": orders }))
+        .collect();
+    let area_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT area, COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders GROUP BY area",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let by_area: Vec<Value> = area_rows
+        .into_iter()
+        .map(|(area, orders, revenue_bdt)| json!({ "area": area, "orders": orders, "revenue_bdt": revenue_bdt }))
+        .collect();
+    Ok(Json(json!({
+        "sales_by_day": sales_by_day,
+        "by_product": [],
+        "by_area": by_area,
+        "return_rate_pct": 0,
+        "courier_success_rate": [],
+        "total_revenue_bdt": total_revenue,
+        "total_orders": total_orders
+    })))
+}
+
+pub async fn get_integrations_settings(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let empty_meta = json!({ "status": "not_configured", "last_tested_at": null, "last_message": "" });
+    Ok(Json(json!({
+        "analytics": {
+            "ga4_enabled": false, "ga4_measurement_id": "", "ga4_meta": empty_meta,
+            "gtm_enabled": false, "gtm_container_id": "", "gtm_meta": empty_meta,
+            "meta_pixel_enabled": false, "meta_pixel_id": "", "meta_pixel_meta": empty_meta,
+            "meta_capi_enabled": false, "meta_capi_token_masked": "", "meta_capi_test_code": "", "meta_capi_meta": empty_meta,
+            "tiktok_pixel_enabled": false, "tiktok_pixel_id": "", "tiktok_pixel_meta": empty_meta,
+            "gsc_verification": "", "clarity_id": "", "hotjar_id": "", "cookie_consent_enabled": false,
+            "custom_head_script": "", "custom_body_script": ""
+        },
+        "courier": {
+            "default_courier": "steadfast", "auto_confirm": false,
+            "steadfast_enabled": false, "steadfast_api_key_masked": "", "steadfast_secret_masked": "",
+            "steadfast_webhook_url": "https://khandani.onrender.com/api/v1/webhooks/steadfast",
+            "steadfast_webhook_token_masked": "", "steadfast_cod_charge_pct": 1, "steadfast_balance_bdt": 0, "steadfast_meta": empty_meta,
+            "pathao_enabled": false, "pathao_client_id_masked": "", "pathao_client_secret_masked": "",
+            "pathao_merchant_email": "", "pathao_store_id": "", "pathao_stores": [],
+            "pathao_webhook_url": "https://khandani.onrender.com/api/v1/webhooks/pathao",
+            "pathao_webhook_secret_masked": "", "pathao_sandbox": true, "pathao_cod_charge_pct": 1, "pathao_balance_bdt": 0, "pathao_meta": empty_meta
+        },
+        "sms": {
+            "enabled": false, "provider": "generic_http", "api_url": "", "api_key_masked": "", "sender_id": "", "balance_bdt": null,
+            "templates": { "confirmed": "", "shipped": "", "delivered": "", "cancelled": "" },
+            "notifications": { "confirmed": false, "shipped": false, "delivered": false, "cancelled": false },
+            "meta": empty_meta
+        },
+        "payments": {
+            "cod_enabled": true, "advance_delivery_manual_enabled": false, "bkash_manual_number": "", "nagad_manual_number": "",
+            "bkash_pgw_enabled": false, "bkash_pgw_sandbox": true, "bkash_app_key_masked": "", "bkash_app_secret_masked": "", "bkash_username": "", "bkash_password_masked": "", "bkash_meta": empty_meta,
+            "nagad_enabled": false, "nagad_merchant_id": "", "nagad_public_key_masked": "", "nagad_private_key_masked": "", "nagad_meta": empty_meta,
+            "sslcommerz_enabled": false, "sslcommerz_sandbox": true, "sslcommerz_store_id_masked": "", "sslcommerz_store_password_masked": "", "sslcommerz_meta": empty_meta
+        },
+        "marketing": {
+            "facebook": "https://www.facebook.com/food.khandani",
+            "messenger_enabled": false, "messenger_page_id": "",
+            "whatsapp_number": "+880 18 9631 5082", "whatsapp_button_enabled": true, "call_button_enabled": true,
+            "promo_bar": { "enabled": false, "text_bn": "", "text_en": "", "link": "" },
+            "popup_offer": { "enabled": false, "image": "", "text": "", "link": "", "delay_seconds": 5, "once_per_session": true }
+        },
+        "seo": {
+            "default_title_en": "Khandani Foods — Pure Mustard Oil & Premium Dates",
+            "default_title_bn": "খানদানী ফুডস — খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর",
+            "default_description_en": "Cold-pressed mustard oil and premium dates with nationwide COD.",
+            "default_description_bn": "ঐতিহ্যবাহী ঘানিতে ভাঙা খাঁটি সরিষার তেল ও প্রিমিয়াম খেজুর — সারা দেশে ক্যাশ অন ডেলিভারি।",
+            "og_image": "/images/hero-1.webp", "favicon": "/favicon.ico", "robots_txt": "",
+            "sitemap_url": "https://khandanifood.bd/sitemap.xml", "canonical_domain": "https://khandanifood.bd"
+        },
+        "store": {
+            "site_name": "Khandani Foods", "site_name_bn": "খানদানী ফুডস", "logo": "/images/khandani-logo.webp", "favicon": "/favicon.ico",
+            "phone": "+880 18 9631 5082", "whatsapp": "+880 18 9631 5082", "email": "owner@khandanifood.bd",
+            "address": "Dhaka, Bangladesh", "address_bn": "ঢাকা, বাংলাদেশ",
+            "facebook": "https://www.facebook.com/food.khandani", "youtube": "", "instagram": "", "tiktok": "",
+            "delivery_inside_dhaka_bdt": 70, "delivery_outside_dhaka_bdt": 125, "free_delivery_threshold_bdt": 3000,
+            "delivery_eta_text": "ঢাকায় ২৪ ঘণ্টা, ঢাকার বাইরে ৪৮–৭২ ঘণ্টা",
+            "min_order_amount_bdt": 0, "max_qty_per_item": 20, "order_note_required": false,
+            "phone_otp_enabled": false, "maintenance_mode": false, "maintenance_message": "", "announcement_bar": ""
+        }
+    })))
 }
 
 pub async fn get_customers(
