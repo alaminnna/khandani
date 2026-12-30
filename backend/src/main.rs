@@ -126,6 +126,10 @@ async fn main() {
         .route("/categories", get(routes::public::get_categories))
         .route("/products", get(routes::public::get_products))
         .route("/products/{slug}/packet", get(routes::public::get_product_packet))
+        .route(
+            "/products/{slug}/reviews",
+            get(routes::public::get_product_reviews).post(routes::public::submit_product_review),
+        )
         .route("/products/{slug}", get(routes::public::get_product_by_slug))
         .route("/hero-slides", get(routes::public::get_hero_slides))
         .route("/media/{filename}", get(routes::public::get_media_proxy))
@@ -174,7 +178,10 @@ async fn main() {
                 .delete(routes::admin::delete_coupon),
         )
         .route("/admin/reviews", get(routes::admin::list_reviews))
-        .route("/admin/reviews/{id}", axum::routing::patch(routes::admin::patch_review))
+        .route(
+            "/admin/reviews/{id}",
+            axum::routing::patch(routes::admin::patch_review).delete(routes::admin::delete_review),
+        )
         .route("/admin/pages/{slug}", axum::routing::patch(routes::admin::upsert_page))
         .route("/admin/hero-slides", get(routes::admin::list_hero_slides))
         .route("/admin/hero-slides/{id}", axum::routing::patch(routes::admin::patch_hero_slide))

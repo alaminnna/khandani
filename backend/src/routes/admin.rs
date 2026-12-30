@@ -938,13 +938,48 @@ pub async fn patch_review(
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     if let Some(st) = &body.status {
-        sqlx::query("UPDATE reviews SET status = ? WHERE id = ?").bind(st).bind(&id).execute(pool).await.map_err(db_err)?;
+        let normalized = st.trim().to_lowercase();
+        if !["pending", "approved", "rejected"].contains(&normalized.as_str()) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_STATUS", "message": "Invalid review status" } })),
+            ));
+        }
+        sqlx::query("UPDATE reviews SET status = ? WHERE id = ?")
+            .bind(&normalized)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
     }
     if let Some(rep) = &body.admin_reply {
-        sqlx::query("UPDATE reviews SET admin_reply = ? WHERE id = ?").bind(rep).bind(&id).execute(pool).await.map_err(db_err)?;
+        sqlx::query("UPDATE reviews SET admin_reply = ? WHERE id = ?")
+            .bind(rep)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
     }
+    state.invalidate_bootstrap_cache().await;
     write_audit(pool, &claims, "update", &format!("reviews/{id}"), json!({ "status": body.status })).await;
     Ok(Json(json!({ "updated": true, "id": id })))
+}
+
+pub async fn delete_review(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query("DELETE FROM reviews WHERE id = ?")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
+    write_audit(pool, &claims, "delete", &format!("reviews/{id}"), json!({})).await;
+    Ok(Json(json!({ "deleted": true, "id": id })))
 }
 
 // ---------------------------------------------------------------------------

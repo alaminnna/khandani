@@ -267,6 +267,30 @@ export const adminApi = {
   deleteCoupon: (id: string) =>
     request<{ deleted: boolean }>(`/admin/coupons/${id}`, { method: 'DELETE' }),
 
+  // Reviews
+  getReviews: () =>
+    request<
+      Array<{
+        id: string;
+        product_id: string;
+        author_name: string;
+        phone: string;
+        rating: number;
+        body: string;
+        status: 'pending' | 'approved' | 'rejected';
+        admin_reply?: string | null;
+      }>
+    >('/admin/reviews'),
+  updateReview: (id: string, patch: { status?: string; admin_reply?: string }) =>
+    request<{ updated: boolean; id: string }>(`/admin/reviews/${id}`, {
+      method: 'PATCH',
+      body: patch,
+    }),
+  deleteReview: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/admin/reviews/${id}`, {
+      method: 'DELETE',
+    }),
+
   // Users & Audit Log
   getUsers: () => request<AdminUserAccount[]>('/admin/users'),
   createUser: (data: Partial<AdminUserAccount>) =>

@@ -1,100 +1,95 @@
 import { useMemo, useState } from 'react';
-import { Check, MessageSquare, ShieldCheck, Star, Trash2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Loader2, MessageSquare, Search, Star, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { adminApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
-import { Badge, Card, Input, Label, Textarea } from '@/components/ui/primitives';
+import { Badge, Card, Input, Textarea } from '@/components/ui/primitives';
 
-type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'spam';
-
-interface ReviewRecord {
-  id: string;
-  product_name: string;
-  author_name: string;
-  phone: string;
-  rating: number;
-  text: string;
-  status: ReviewStatus;
-  verified_buyer: boolean;
-  admin_reply?: string;
-  created_at: string;
-}
-
-const REVIEWS_KEY = 'kf_admin_reviews_v1';
-const SETTINGS_KEY = 'kf_review_settings_v1';
-
-function loadReviews(): ReviewRecord[] {
-  try {
-    const raw = localStorage.getItem(REVIEWS_KEY);
-    return raw ? (JSON.parse(raw) as ReviewRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
+type ReviewStatus = 'pending' | 'approved' | 'rejected';
 
 export default function ReviewsPage() {
   const isEn = useIsEn();
-  const [reviews, setReviews] = useState<ReviewRecord[]>(loadReviews);
+  const qc = useQueryClient();
   const [tab, setTab] = useState<'all' | ReviewStatus>('pending');
+  const [search, setSearch] = useState('');
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
-  const [settings, setSettings] = useState(() => {
-    try {
-      const raw = localStorage.getItem(SETTINGS_KEY);
-      return raw
-        ? (JSON.parse(raw) as { autoApprove: boolean; verifiedOnly: boolean })
-        : { autoApprove: false, verifiedOnly: true };
-    } catch {
-      return { autoApprove: false, verifiedOnly: true };
-    }
+
+  const { data: reviews = [], isLoading, isError, refetch } = useQuery({
+    queryKey: ['admin-reviews'],
+    queryFn: adminApi.getReviews,
+    placeholderData: (prev) => prev,
   });
 
-  const persist = (next: ReviewRecord[]) => {
-    setReviews(next);
-    try {
-      localStorage.setItem(REVIEWS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['admin-reviews'] });
+  };
+
+  const statusMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: ReviewStatus }) =>
+      adminApi.updateReview(id, { status }),
+    onSuccess: (_res, vars) => {
+      toast.success(
+        isEn
+          ? `Review marked ${vars.status}`
+          : `রিভিউ স্ট্যাটাস আপডেট হয়েছে: ${vars.status}`
+      );
+      invalidate();
+    },
+  });
+
+  const replyMut = useMutation({
+    mutationFn: ({ id, admin_reply }: { id: string; admin_reply: string }) =>
+      adminApi.updateReview(id, { admin_reply }),
+    onSuccess: (_res, vars) => {
+      setReplyDraft((p) => ({ ...p, [vars.id]: '' }));
+      toast.success(isEn ? 'Reply saved' : 'উত্তর সংরক্ষিত হয়েছে');
+      invalidate();
+    },
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => adminApi.deleteReview(id),
+    onSuccess: () => {
+      toast.success(isEn ? 'Review deleted' : 'রিভিউ মুছে ফেলা হয়েছে');
+      invalidate();
+    },
+  });
+
+  const counts = useMemo(() => {
+    const c = { all: reviews.length, pending: 0, approved: 0, rejected: 0 };
+    for (const r of reviews) {
+      if (r.status === 'pending') c.pending++;
+      else if (r.status === 'approved') c.approved++;
+      else if (r.status === 'rejected') c.rejected++;
     }
-  };
+    return c;
+  }, [reviews]);
 
-  const updateStatus = (id: string, status: ReviewStatus) => {
-    persist(reviews.map((r) => (r.id === id ? { ...r, status } : r)));
-    toast.success(isEn ? `Marked as ${status}` : `স্ট্যাটাস আপডেট হয়েছে: ${status}`);
-  };
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return reviews.filter((r) => {
+      if (tab !== 'all' && r.status !== tab) return false;
+      if (!q) return true;
+      return (
+        r.author_name.toLowerCase().includes(q) ||
+        r.body.toLowerCase().includes(q) ||
+        (r.phone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [reviews, tab, search]);
 
-  const saveReply = (id: string) => {
-    const text = (replyDraft[id] || '').trim();
-    if (!text) return;
-    persist(reviews.map((r) => (r.id === id ? { ...r, admin_reply: text } : r)));
-    setReplyDraft((p) => ({ ...p, [id]: '' }));
-    toast.success(isEn ? 'Reply saved' : 'উত্তর সংরক্ষিত হয়েছে');
-  };
-
-  const removeReview = (id: string) => {
-    if (!confirm(isEn ? 'Delete this review?' : 'এই রিভিউটি মুছে ফেলবেন?')) return;
-    persist(reviews.filter((r) => r.id !== id));
-    toast.success(isEn ? 'Review deleted' : 'রিভিউ মুছে ফেলা হয়েছে');
-  };
-
-  const filtered = useMemo(
-    () => (tab === 'all' ? reviews : reviews.filter((r) => r.status === tab)),
-    [reviews, tab]
-  );
-
-  const toggleSetting = (key: 'autoApprove' | 'verifiedOnly') => {
-    const next = { ...settings, [key]: !settings[key] };
-    setSettings(next);
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-    toast.success(isEn ? 'Review setting updated' : 'রিভিউ সেটিংস আপডেট হয়েছে');
-  };
+  const tabs: Array<{ key: 'all' | ReviewStatus; label: string }> = [
+    { key: 'pending', label: isEn ? 'Pending' : 'পেন্ডিং' },
+    { key: 'approved', label: isEn ? 'Approved' : 'অনুমোদিত' },
+    { key: 'rejected', label: isEn ? 'Rejected' : 'বাতিল' },
+    { key: 'all', label: isEn ? 'All' : 'সব' },
+  ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
@@ -102,133 +97,193 @@ export default function ReviewsPage() {
           </h1>
           <p className="text-sm text-muted-foreground">
             {isEn
-              ? 'Approve real customer reviews before they appear on product pages. Zero fake reviews seeded.'
+              ? 'Approve genuine customer reviews before they appear on product pages.'
               : 'পণ্যের পেজে দেখানোর আগে আসল গ্রাহকের রিভিউ যাচাই করুন। কোনো নকল রিভিউ নেই।'}
           </p>
         </div>
       </div>
 
-      {/* Policy Toggles */}
-      <Card className="p-4 flex flex-wrap gap-5 shadow-soft">
-        <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input
-            type="checkbox"
-            checked={settings.verifiedOnly}
-            onChange={() => toggleSetting('verifiedOnly')}
-            className="h-4 w-4 accent-[#0B2E1F]"
-          />
-          {isEn ? 'Verified buyers only badge' : 'ভেরিফায়েড ক্রেতা ব্যাজ দেখান'}
-        </label>
-        <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-          <input
-            type="checkbox"
-            checked={settings.autoApprove}
-            onChange={() => toggleSetting('autoApprove')}
-            className="h-4 w-4 accent-[#0B2E1F]"
-          />
-          {isEn ? 'Auto-approve new reviews (off recommended)' : 'নতুন রিভিউ স্বয়ংক্রিয় অনুমোদন'}
-        </label>
-      </Card>
+      {/* Tabs + Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
+                tab === t.key
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border bg-card hover:bg-muted'
+              )}
+            >
+              {t.label}
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums',
+                  tab === t.key ? 'bg-white/20' : 'bg-muted text-muted-foreground'
+                )}
+              >
+                {counts[t.key]}
+              </span>
+            </button>
+          ))}
+        </div>
 
-      {/* Filter Tabs */}
-      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1">
-        {(['pending', 'approved', 'rejected', 'spam', 'all'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={cn(
-              'rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition-colors',
-              tab === t
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {t} ({t === 'all' ? reviews.length : reviews.filter((r) => r.status === t).length})
-          </button>
-        ))}
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isEn ? 'Search name, text, phone...' : 'নাম, লেখা বা ফোন খুঁজুন...'}
+            className="pl-9"
+          />
+        </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <Card className="p-12 text-center space-y-2 shadow-soft">
-          <Star className="mx-auto h-8 w-8 text-muted-foreground" />
-          <p className="font-bold">
-            {isEn ? 'No reviews in this queue yet' : 'এই তালিকায় এখনো কোনো রিভিউ নেই'}
+      {/* States */}
+      {isLoading ? (
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="adm-shimmer h-36 rounded-2xl" />
+          ))}
+        </div>
+      ) : isError ? (
+        <Card className="p-8 text-center space-y-3">
+          <p className="text-sm font-semibold text-destructive">
+            {isEn ? 'Could not load reviews' : 'রিভিউ লোড করা যায়নি'}
           </p>
-          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            {isEn ? 'Retry' : 'আবার চেষ্টা করুন'}
+          </Button>
+        </Card>
+      ) : filtered.length === 0 ? (
+        <Card className="p-10 text-center space-y-1.5">
+          <Star className="mx-auto h-8 w-8 text-muted-foreground/60" />
+          <p className="font-semibold text-sm">
+            {isEn ? 'No reviews in this tab yet' : 'এই ট্যাবে এখনো কোনো রিভিউ নেই'}
+          </p>
+          <p className="text-xs text-muted-foreground">
             {isEn
-              ? 'Customer reviews submitted from product pages will appear here for moderation. We never seed fake reviews or ratings.'
-              : 'পণ্যের পেজ থেকে গ্রাহকের পাঠানো আসল রিভিউ এখানে জমা হবে।'}
+              ? 'Customer reviews submitted on product pages appear here for approval.'
+              : 'প্রোডাক্ট পেজ থেকে গ্রাহকের পাঠানো রিভিউ এখানে যাচাইয়ের জন্য দেখা যাবে।'}
           </p>
         </Card>
       ) : (
         <div className="space-y-3">
           {filtered.map((r) => (
-            <Card key={r.id} className="p-5 space-y-3 shadow-soft">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-bold text-sm flex items-center gap-2">
-                    {r.author_name}
-                    {r.verified_buyer && (
-                      <Badge variant="success" className="gap-1">
-                        <ShieldCheck className="h-3 w-3" /> Verified
-                      </Badge>
+            <Card key={r.id} className="p-5 space-y-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm">{r.author_name}</span>
+                    {r.phone && (
+                      <span className="font-mono text-xs text-muted-foreground">{r.phone}</span>
                     )}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {r.product_name} · <span className="font-mono">{r.phone}</span>
-                  </p>
+                    <Badge
+                      variant={
+                        r.status === 'approved'
+                          ? 'success'
+                          : r.status === 'rejected'
+                          ? 'danger'
+                          : 'warning'
+                      }
+                      className="capitalize text-[10px]"
+                    >
+                      {r.status}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-0.5 text-[#D9A441]">
+                    {Array.from({ length: 5 }).map((_, i) => (
+                      <Star
+                        key={i}
+                        className={cn(
+                          'h-3.5 w-3.5',
+                          i < r.rating ? 'fill-current' : 'text-muted-foreground/30'
+                        )}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center gap-1 text-[#D9A441]">
-                  {Array.from({ length: r.rating }).map((_, i) => (
-                    <Star key={i} className="h-3.5 w-3.5 fill-current" />
-                  ))}
-                </div>
-              </div>
 
-              <p className="text-sm leading-relaxed">{r.text}</p>
-
-              {r.admin_reply && (
-                <div className="rounded-xl bg-muted/60 p-3 text-xs">
-                  <p className="font-bold text-primary dark:text-[#E3B341]">
-                    {isEn ? 'Admin Reply:' : 'অ্যাডমিনের উত্তর:'}
-                  </p>
-                  <p className="mt-1">{r.admin_reply}</p>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button size="sm" className="rounded-xl gap-1" onClick={() => updateStatus(r.id, 'approved')}>
-                  <Check className="h-3.5 w-3.5" /> Approve
-                </Button>
-                <Button size="sm" variant="outline" className="rounded-xl" onClick={() => updateStatus(r.id, 'rejected')}>
-                  Reject
-                </Button>
-                <Button size="sm" variant="outline" className="rounded-xl" onClick={() => updateStatus(r.id, 'spam')}>
-                  Spam
-                </Button>
-                <Button size="sm" variant="ghost" className="rounded-xl text-destructive" onClick={() => removeReview(r.id)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-
-              <div className="space-y-1.5 pt-2 border-t border-border">
-                <Label className="text-xs flex items-center gap-1">
-                  <MessageSquare className="h-3 w-3" /> {isEn ? 'Reply to customer' : 'গ্রাহককে উত্তর দিন'}
-                </Label>
-                <div className="flex gap-2">
-                  <Textarea
-                    value={replyDraft[r.id] || ''}
-                    onChange={(e) => setReplyDraft((p) => ({ ...p, [r.id]: e.target.value }))}
-                    placeholder={isEn ? 'Thank you for your feedback...' : 'আপনার মতামতের জন্য ধন্যবাদ...'}
-                    className="min-h-[42px] rounded-xl text-xs"
-                  />
-                  <Button size="sm" variant="outline" className="rounded-xl shrink-0" onClick={() => saveReply(r.id)}>
-                    {isEn ? 'Send' : 'পাঠান'}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {r.status !== 'approved' && (
+                    <Button
+                      size="sm"
+                      disabled={statusMut.isPending}
+                      onClick={() => statusMut.mutate({ id: r.id, status: 'approved' })}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {isEn ? 'Approve' : 'অনুমোদন'}
+                    </Button>
+                  )}
+                  {r.status !== 'rejected' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={statusMut.isPending}
+                      onClick={() => statusMut.mutate({ id: r.id, status: 'rejected' })}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      {isEn ? 'Reject' : 'বাতিল'}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={deleteMut.isPending}
+                    onClick={() => deleteMut.mutate(r.id)}
+                    aria-label="Delete review"
+                  >
+                    {deleteMut.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 </div>
               </div>
-              <Input type="hidden" value={r.id} readOnly />
+
+              <p className="text-sm leading-relaxed text-foreground/90">{r.body}</p>
+
+              {r.admin_reply && (
+                <div className="rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs space-y-0.5">
+                  <p className="font-semibold text-foreground flex items-center gap-1.5">
+                    <MessageSquare className="h-3 w-3" />
+                    {isEn ? 'Store Reply' : 'দোকানের উত্তর'}
+                  </p>
+                  <p className="text-muted-foreground">{r.admin_reply}</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Textarea
+                  rows={1}
+                  value={replyDraft[r.id] || ''}
+                  onChange={(e) =>
+                    setReplyDraft((p) => ({ ...p, [r.id]: e.target.value }))
+                  }
+                  placeholder={
+                    isEn ? 'Write a public reply...' : 'গ্রাহকের জন্য উত্তর লিখুন...'
+                  }
+                  className="flex-1 min-w-[200px] min-h-[38px]"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={replyMut.isPending || !(replyDraft[r.id] || '').trim()}
+                  onClick={() =>
+                    replyMut.mutate({
+                      id: r.id,
+                      admin_reply: (replyDraft[r.id] || '').trim(),
+                    })
+                  }
+                >
+                  {isEn ? 'Save Reply' : 'উত্তর সেভ'}
+                </Button>
+              </div>
             </Card>
           ))}
         </div>

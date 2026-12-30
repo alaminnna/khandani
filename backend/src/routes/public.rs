@@ -161,6 +161,193 @@ pub async fn get_product_packet(
     respond_with_etag(&headers, &etag, body)
 }
 
+pub async fn get_product_reviews(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Response {
+    let Some(pool) = &state.pool else {
+        return (
+            StatusCode::OK,
+            Json(json!({ "items": [], "summary": { "count": 0, "average": 0.0, "distribution": { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 } } })),
+        )
+            .into_response();
+    };
+
+    let pid_opt: Option<(String,)> = sqlx::query_as("SELECT id FROM products WHERE slug = ? LIMIT 1")
+        .bind(&slug)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    let Some((pid,)) = pid_opt else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: ApiErrorInner { code: "NOT_FOUND", message: "Product not found".to_string() },
+            }),
+        )
+            .into_response();
+    };
+
+    let rows = sqlx::query_as::<_, (String, String, String, i8, String, Option<String>, String)>(
+        "SELECT id, author_name, phone, rating, body, admin_reply, CAST(created_at AS CHAR) \
+         FROM reviews WHERE product_id = ? AND status = 'approved' ORDER BY created_at DESC LIMIT 100",
+    )
+    .bind(&pid)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut dist = [0i64; 6];
+    let mut sum = 0i64;
+    let mut items: Vec<Value> = Vec::with_capacity(rows.len());
+    for (id, author_name, phone, rating, body, admin_reply, created_at) in rows {
+        let r = rating.clamp(1, 5) as usize;
+        dist[r] += 1;
+        sum += r as i64;
+        let verified = if !phone.trim().is_empty() {
+            sqlx::query_as::<_, (i64,)>(
+                "SELECT COUNT(*) FROM orders WHERE phone = ? AND status = 'delivered' LIMIT 1",
+            )
+            .bind(phone.trim())
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .map(|(c,)| c > 0)
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        items.push(json!({
+            "id": id,
+            "author_name": author_name,
+            "rating": r,
+            "body": body,
+            "admin_reply": admin_reply,
+            "verified_buyer": verified,
+            "created_at": created_at.replace(' ', "T") + "Z",
+        }));
+    }
+
+    let count = items.len() as i64;
+    let average = if count > 0 { (sum as f64 / count as f64 * 10.0).round() / 10.0 } else { 0.0 };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "items": items,
+            "summary": {
+                "count": count,
+                "average": average,
+                "distribution": {
+                    "1": dist[1], "2": dist[2], "3": dist[3], "4": dist[4], "5": dist[5]
+                }
+            }
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SubmitReviewRequest {
+    pub author_name: String,
+    pub phone: Option<String>,
+    pub rating: i8,
+    pub body: String,
+    pub website: Option<String>, // honeypot spam field
+}
+
+pub async fn submit_product_review(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Json(req): Json<SubmitReviewRequest>,
+) -> Response {
+    if req.website.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        return (StatusCode::OK, Json(json!({ "submitted": true, "status": "pending" }))).into_response();
+    }
+
+    let name = req.author_name.trim();
+    let body_text = req.body.trim();
+    let phone = req.phone.as_deref().unwrap_or("").trim();
+
+    if name.chars().count() < 2 || name.chars().count() > 60 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "INVALID_NAME", message: "Please enter a valid name (2–60 chars).".to_string() } }),
+        )
+            .into_response();
+    }
+    if req.rating < 1 || req.rating > 5 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "INVALID_RATING", message: "Rating must be between 1 and 5.".to_string() } }),
+        )
+            .into_response();
+    }
+    if body_text.chars().count() < 5 || body_text.chars().count() > 1000 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "INVALID_BODY", message: "Review must be 5–1000 characters.".to_string() } }),
+        )
+            .into_response();
+    }
+
+    let Some(pool) = &state.pool else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "DB_UNAVAILABLE", message: "Database unavailable".to_string() } }),
+        )
+            .into_response();
+    };
+
+    let pid_opt: Option<(String,)> = sqlx::query_as("SELECT id FROM products WHERE slug = ? LIMIT 1")
+        .bind(&slug)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    let Some((pid,)) = pid_opt else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "NOT_FOUND", message: "Product not found".to_string() } }),
+        )
+            .into_response();
+    };
+
+    let id = format!("rev-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    let res = sqlx::query(
+        "INSERT INTO reviews (id, product_id, author_name, phone, rating, body, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')",
+    )
+    .bind(&id)
+    .bind(&pid)
+    .bind(name)
+    .bind(phone)
+    .bind(req.rating)
+    .bind(body_text)
+    .execute(pool)
+    .await;
+
+    if let Err(e) = res {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "submitted": true,
+            "id": id,
+            "status": "pending",
+            "message": "আপনার রিভিউটি জমা হয়েছে! যাচাইয়ের পর প্রকাশিত হবে।"
+        })),
+    )
+        .into_response()
+}
+
 #[derive(Deserialize)]
 pub struct QuoteRequest {
     pub zone: DeliveryZoneId,

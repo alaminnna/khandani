@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getActiveProducts, getProductBySlug, getPublicSettings } from '@/lib/api-server';
 import { ProductDetailClient } from '@/components/ProductDetailClient';
+import { ProductReviews } from '@/components/ProductReviews';
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
@@ -171,6 +172,8 @@ export default async function ProductDetailPage({
       </nav>
 
       <ProductDetailClient product={product} settings={settings} />
+
+      <ProductReviews slug={product.slug} />
 
       <div className="mt-8 rounded-2xl border border-border bg-card px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-bn">
         <span className="text-muted-foreground">
