@@ -21,7 +21,12 @@ export function SiteHeader({
   const { theme, toggle: toggleTheme } = useUserThemeStore();
   const [scrolled, setScrolled] = useState(false);
   const [pop, setPop] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const count = useCartStore((s) => s.items.reduce((sum, i) => sum + i.qty, 0));
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -146,14 +151,14 @@ export function SiteHeader({
               EN
             </button>
           </div>
-          {/* Dark / Light Mode Toggle */}
+          {/* Dark / Light Mode Toggle (guarded by mounted to prevent SSR hydration mismatch) */}
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label={mounted && theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted active:scale-95 transition-colors"
           >
-            {theme === 'dark' ? <Sun className="h-4 w-4 text-[#E3B341]" /> : <Moon className="h-4 w-4" />}
+            {mounted && theme === 'dark' ? <Sun className="h-4 w-4 text-[#E3B341]" /> : <Moon className="h-4 w-4" />}
           </button>
 
           {/* Cart Button (visible on BOTH mobile & desktop) */}

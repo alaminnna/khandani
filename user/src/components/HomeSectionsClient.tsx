@@ -1,8 +1,9 @@
 'use client';
 
+import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Droplets, Flame, Leaf, ShieldCheck, Sprout, Truck } from 'lucide-react';
+import { ChevronDown, Droplets, Flame, Leaf, Phone, ShieldCheck, Sprout, Truck } from 'lucide-react';
 import type { Category, Product } from '@/lib/types';
 import { useLangStore } from '@/stores/langStore';
 import { ProductCard } from '@/components/ProductCard';
@@ -84,6 +85,43 @@ export function HomeSectionsClient({
 }) {
   const lang = useLangStore((s) => s.lang);
   const isEn = lang === 'en';
+  const [openFaq, setOpenFaq] = useState<number>(0);
+
+  const faqItems = isEn
+    ? [
+        {
+          num: '01',
+          q: 'What does Khandani Food BD (khandanifood.bd) sell?',
+          a: 'Khandani Food BD offers 100% pure cold-pressed wooden ghani mustard oil in 1L, 2L, and 5L sealed packs. Check current prices and per-liter rates on the product page.',
+        },
+        {
+          num: '02',
+          q: 'How can I verify purity and order from Khandani Food?',
+          a: 'Pure wooden ghani oil has natural sharp aroma, deep golden color, does not freeze solid in the fridge, and foams minimally when heated. Order on khandanifood.bd with Cash on Delivery or call +880 18 9631 5082.',
+        },
+        {
+          num: '03',
+          q: 'What is the delivery time and how should I store it?',
+          a: 'Delivery takes ~24h inside Dhaka, 24–48h in suburbs, and 48–72h nationwide with weight-based charges shown before checkout. Store sealed away from sunlight for 8–12 months of freshness.',
+        },
+      ]
+    : [
+        {
+          num: '০১',
+          q: 'Khandani Food BD (khandanifood.bd) কী বিক্রি করে?',
+          a: 'Khandani Food BD (খানদানী ফুড) ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে ভাঙা ১০০% খাঁটি সরিষার তেল বিক্রি করে (১ লিটার, ২ লিটার এবং ৫ লিটার)। প্রতিটি প্যাকের সর্বশেষ দাম ও প্রতি লিটারের হিসাব প্রোডাক্ট পেজে দেওয়া আছে।',
+        },
+        {
+          num: '০২',
+          q: 'খাঁটি সরিষার তেল কীভাবে চিনবো ও অর্ডার করবো?',
+          a: 'খাঁটি ঘানি ভাঙা সরিষার তেলে প্রাকৃতিক তীব্র ঝাঁঝ থাকে, রং গাঢ় সোনালি হয়, ফ্রিজে রাখলে বরফের মতো জমে না এবং রান্নায় অতিরিক্ত ফেনা হয় না। সরাসরি khandanifood.bd থেকে ক্যাশ অন ডেলিভারিতে অর্ডার করুন অথবা কল করুন +880 18 9631 5082।',
+        },
+        {
+          num: '০৩',
+          q: 'ডেলিভারি সময় কত ও তেল কীভাবে সংরক্ষণ করবো?',
+          a: 'ঢাকার ভিতরে সাধারণত ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা এবং ঢাকার বাইরে ৪৮–৭২ ঘণ্টায় ক্যাশ অন ডেলিভারি। সরাসরি রোদ থেকে দূরে মুখ বন্ধ করে রাখলে ৮–১২ মাস পর্যন্ত আসল ঝাঁজ ও ঘ্রাণ অটুট থাকে।',
+        },
+      ];
 
   return (
     <>
@@ -252,57 +290,94 @@ export function HomeSectionsClient({
         </Reveal>
       </section>
 
-      {/* Brand FAQ (matches FAQPage JSON-LD 1:1) */}
-      <section className="mx-auto max-w-7xl px-4 pb-12 sm:px-6 sm:pb-16">
+      {/* Brand FAQ — refined minimal editorial (matches FAQPage JSON-LD 1:1) */}
+      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 sm:pb-20">
         <Reveal>
-          <SectionHeading
-            isEn={isEn}
-            eyebrow={isEn ? 'Quick Answers' : 'সাধারণ প্রশ্ন'}
-            title={isEn ? 'About Khandani Food BD' : 'খানদানী ফুড সম্পর্কে প্রশ্নোত্তর'}
-          />
-          <div className="mt-5 grid gap-3 md:grid-cols-3">
-            {(isEn
-              ? [
-                  {
-                    q: 'What does Khandani Food BD (khandanifood.bd) sell?',
-                    a: 'Khandani Food BD offers 100% pure cold-pressed wooden ghani mustard oil in 1L, 2L, and 5L packs.',
-                  },
-                  {
-                    q: 'How can I order from Khandani Food?',
-                    a: 'Order directly on khandanifood.bd with Cash on Delivery, or call +880 18 9631 5082.',
-                  },
-                  {
-                    q: 'What is the delivery time in Bangladesh?',
-                    a: 'Typically 24h inside Dhaka, 24–48h in Dhaka suburbs, and 48–72h nationwide.',
-                  },
-                ]
-              : [
-                  {
-                    q: 'Khandani Food BD (khandanifood.bd) কী বিক্রি করে?',
-                    a: 'Khandani Food BD (খানদানী ফুড) ঐতিহ্যবাহী কাঠের ঘানিতে ঠান্ডা চাপে ভাঙা ১০০% খাঁটি সরিষার তেল বিক্রি করে (১ লিটার, ২ লিটার এবং ৫ লিটার)।',
-                  },
-                  {
-                    q: 'Khandani Food থেকে কীভাবে অর্ডার করবো?',
-                    a: 'সরাসরি khandanifood.bd ওয়েবসাইট থেকে পণ্য নির্বাচন করে ক্যাশ অন ডেলিভারিতে অর্ডার করতে পারবেন। অথবা কল করুন +880 18 9631 5082 নম্বরে।',
-                  },
-                  {
-                    q: 'সারা বাংলাদেশে ডেলিভারি সময় কত?',
-                    a: 'ঢাকার ভিতরে সাধারণত ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা এবং ঢাকার বাইরে ৪৮–৭২ ঘণ্টার মধ্যে ক্যাশ অন ডেলিভারি করা হয়।',
-                  },
-                ]
-            ).map((item) => (
-              <details
-                key={item.q}
-                className="group rounded-2xl border border-[#E6DAC6] bg-[#FFFDFA] p-4 open:border-[#D9A441]"
-              >
-                <summary className="cursor-pointer list-none font-bn text-sm font-bold text-[#0B2E1F]">
-                  {item.q}
-                </summary>
-                <p className="mt-2 font-bn text-xs sm:text-sm text-[#3D423A] leading-relaxed">
-                  {item.a}
+          <div className="rounded-3xl border border-[#E6DAC6]/80 dark:border-[#1B3A2C] bg-[#FFFDFA]/70 dark:bg-[#0D2218]/50 px-5 py-8 sm:px-10 sm:py-12">
+            <div className="grid gap-8 lg:grid-cols-12 lg:gap-12 lg:items-start">
+              {/* Left Intro — quiet brand typography */}
+              <div className="lg:col-span-4 space-y-3.5">
+                <p className="font-bn text-xs font-medium tracking-wide text-[#A36F0D] dark:text-[#E3B341]/90">
+                  {isEn ? 'Common Questions' : 'সাধারণ প্রশ্ন'}
                 </p>
-              </details>
-            ))}
+                <h2
+                  className="text-2xl sm:text-[32px] text-[#0B2E1F] dark:text-[#F4F0E6] leading-[1.3]"
+                  style={{
+                    fontFamily: isEn
+                      ? 'var(--font-baloo-da-2), sans-serif'
+                      : '"Kobiguru", var(--font-hind-siliguri), serif',
+                    fontWeight: isEn ? 600 : 400,
+                  }}
+                >
+                  {isEn ? 'Questions & Answers' : 'খানদানী ফুড সম্পর্কে প্রশ্নোত্তর'}
+                </h2>
+                <div className="h-[2px] w-10 rounded-full bg-[#D9A441]/80" aria-hidden="true" />
+                <p className="font-bn text-sm leading-relaxed text-[#5B6056] dark:text-[#A7B6AD] max-w-xs">
+                  {isEn
+                    ? 'Quick, honest answers on our pure mustard oil, ordering, and Cash on Delivery.'
+                    : 'খাঁটি সরিষার তেল, অর্ডার ও ডেলিভারি নিয়ে সাধারণ কিছু প্রশ্নের উত্তর।'}
+                </p>
+              </div>
+
+              {/* Right FAQ — calm hairline accordion on phone & PC */}
+              <div className="lg:col-span-8">
+                <div className="divide-y divide-[#E6DAC6]/80 dark:divide-[#1B3A2C] border-y border-[#E6DAC6]/80 dark:border-[#1B3A2C]">
+                  {faqItems.map((item, idx) => {
+                    const isOpen = openFaq === idx;
+                    return (
+                      <div key={item.num}>
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                          className="flex w-full items-start justify-between gap-4 py-4 sm:py-5 text-left group"
+                        >
+                          <span className="flex items-start gap-4 min-w-0">
+                            <span className="w-6 shrink-0 pt-[3px] font-bn text-[11px] font-semibold tabular-nums text-[#A36F0D]/80 dark:text-[#E3B341]/75">
+                              {item.num}
+                            </span>
+                            <span className="font-bn text-[15px] sm:text-base font-semibold text-[#0B2E1F] dark:text-[#F4F0E6] leading-snug group-hover:text-[#A36F0D] dark:group-hover:text-[#E3B341] transition-colors">
+                              {item.q}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            className={`mt-1 h-4 w-4 shrink-0 text-[#5B6056] dark:text-[#A7B6AD] transition-transform duration-200 ${
+                              isOpen ? 'rotate-180 text-[#A36F0D] dark:text-[#E3B341]' : ''
+                            }`}
+                          />
+                        </button>
+
+                        <div
+                          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                            isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <p className="pb-5 pl-10 pr-6 font-bn text-sm leading-[1.8] text-[#5B6056] dark:text-[#B8C6BD]">
+                              {item.a}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Calm inline contact line aligned neatly below FAQ */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 lg:pl-10 font-bn text-xs sm:text-sm text-[#5B6056] dark:text-[#A7B6AD]">
+                  <span>
+                    {isEn ? 'Still have a question?' : 'আরও কোনো প্রশ্ন আছে?'}
+                  </span>
+                  <a
+                    href="tel:+8801896315082"
+                    className="inline-flex items-center gap-1.5 font-mono text-xs sm:text-sm font-medium text-[#0B2E1F] dark:text-[#E3B341] underline underline-offset-4 decoration-[#D9A441]/60 hover:decoration-[#D9A441] transition-colors"
+                  >
+                    <Phone className="h-3.5 w-3.5 opacity-80" />
+                    +880 18 9631 5082
+                  </a>
+                </div>
+              </div>
+            </div>
           </div>
         </Reveal>
       </section>

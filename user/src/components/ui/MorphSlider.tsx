@@ -251,6 +251,7 @@ class MorphEngine {
   onFail: () => void;
   reducedMotion: boolean;
   current: number;
+  pendingTarget: number | null = null;
   animating = false;
   dragging = false;
   dragDir = 0;
@@ -467,6 +468,7 @@ class MorphEngine {
     this.syncOptions();
     this.prepareTarget(target, dir);
     this.animating = true;
+    this.pendingTarget = target;
     this.announce(target);
     const duration = this.reducedMotion ? Math.min(opts.duration, 0.4) : opts.duration;
     this.tween = gsap.fromTo(
@@ -489,6 +491,7 @@ class MorphEngine {
 
   commit(target: number) {
     this.current = target;
+    this.pendingTarget = null;
     this.program.uniforms.tCurrent.value = this.textures[target];
     this.program.uniforms.uCurrentSize.value = this.sizes[target];
     this.program.uniforms.uProgress.value = 0;
@@ -510,7 +513,23 @@ class MorphEngine {
   }
 
   beginDrag() {
-    if (this.animating || this.items.length < 2) return false;
+    if (this.items.length < 2) return false;
+    // Settle any in-flight transition cleanly so it never snaps backward on the next touch
+    if (this.tween) {
+      this.tween.kill();
+      this.tween = null;
+      if (this.pendingTarget !== null && this.program.uniforms.uProgress.value >= 0.45) {
+        this.commit(this.pendingTarget);
+      } else {
+        this.pendingTarget = null;
+        this.program.uniforms.uProgress.value = 0;
+        this.animating = false;
+      }
+    } else if (this.animating) {
+      this.animating = false;
+      this.pendingTarget = null;
+      this.program.uniforms.uProgress.value = 0;
+    }
     this.dragging = true;
     this.dragDir = 0;
     this.syncOptions();
@@ -520,33 +539,52 @@ class MorphEngine {
   drag(ndx: number) {
     if (!this.dragging) return;
     const opts = this.getOptions();
-    const dir = ndx < 0 ? 1 : -1;
-    if (!opts.loop) {
-      const raw = this.current + dir;
-      if (raw < 0 || raw > this.items.length - 1) {
-        this.program.uniforms.uProgress.value = 0;
-        return;
+
+    // Lock drag direction once past tiny jitter deadzone — never flip prev/next mid-swipe
+    if (this.dragDir === 0) {
+      if (Math.abs(ndx) < 0.015) return;
+      const dir = ndx < 0 ? 1 : -1;
+      if (!opts.loop) {
+        const raw = this.current + dir;
+        if (raw < 0 || raw > this.items.length - 1) {
+          this.program.uniforms.uProgress.value = 0;
+          return;
+        }
       }
-    }
-    if (dir !== this.dragDir) {
       this.dragDir = dir;
       const target = this.wrap(this.current + dir);
+      this.pendingTarget = target;
       this.prepareTarget(target, dir);
     }
-    const progress = Math.min(Math.abs(ndx), 1);
+
+    // Clamp to 0 if user drags back past start in the opposite direction (no opposite-slide flash!)
+    const signed = this.dragDir === 1 ? -ndx : ndx;
+    const progress = Math.max(0, Math.min(signed, 1));
     this.program.uniforms.uProgress.value = progress;
-    this.announce(progress > 0.5 ? this.wrap(this.current + dir) : this.current);
   }
 
   endDrag() {
     if (!this.dragging) return;
     this.dragging = false;
+    if (this.tween) {
+      this.tween.kill();
+      this.tween = null;
+    }
     const p = this.program.uniforms.uProgress.value;
-    if (this.dragDir === 0) return;
-    const target = this.wrap(this.current + this.dragDir);
-    const duration = this.reducedMotion ? 0.3 : 0.5;
+    if (this.dragDir === 0) {
+      this.pendingTarget = null;
+      this.program.uniforms.uProgress.value = 0;
+      this.animating = false;
+      return;
+    }
+    const dir = this.dragDir;
+    this.dragDir = 0;
+    const target = this.wrap(this.current + dir);
+    const shouldAdvance = p > 0.25;
+    const duration = this.reducedMotion ? 0.3 : 0.45;
     this.animating = true;
-    if (p > 0.25) {
+    if (shouldAdvance) {
+      this.pendingTarget = target;
       this.announce(target);
       this.tween = gsap.to(this.program.uniforms.uProgress, {
         value: 1,
@@ -555,10 +593,11 @@ class MorphEngine {
         onComplete: () => this.commit(target),
       });
     } else {
+      this.pendingTarget = null;
       this.announce(this.current);
       this.tween = gsap.to(this.program.uniforms.uProgress, {
         value: 0,
-        duration,
+        duration: this.reducedMotion ? 0.25 : 0.35,
         ease: 'power2.out',
         onComplete: () => {
           this.animating = false;
@@ -638,6 +677,9 @@ export default function MorphSlider({
   const onIndexChangeRef = useRef(onIndexChange);
   onIndexChangeRef.current = onIndexChange;
 
+  const indexRef = useRef(index);
+  indexRef.current = index;
+
   useEffect(() => {
     if (!containerRef.current || items.length === 0) return undefined;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -700,16 +742,33 @@ export default function MorphSlider({
     return () => clearTimeout(id);
   }, [autoplay, autoplayDelay, hovering, index, handleNext, items.length]);
 
-  // PC Pointer drag-to-scrub + Mobile Touch drag-to-scrub (both work reliably!)
+  // PC Pointer drag-to-scrub + Mobile Touch swipe (flick-aware, never tears down mid-drag!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return undefined;
 
     let startX = 0;
     let startY = 0;
+    let lastX = 0;
+    let startTime = 0;
     let width = 1;
     let active = false;
     let lockedAxis: 'x' | 'y' | null = null;
+
+    const finishDrag = () => {
+      const dx = lastX - startX;
+
+      if (useFallback) {
+        if (Math.abs(dx) > 36) {
+          goFallback(dx < 0 ? indexRef.current + 1 : indexRef.current - 1);
+        }
+      } else if (active) {
+        active = false;
+        engineRef.current?.endDrag();
+      }
+      lockedAxis = null;
+      active = false;
+    };
 
     // Mouse / Pen drag
     const onPointerDown = (e: PointerEvent) => {
@@ -718,6 +777,8 @@ export default function MorphSlider({
       const rect = el.getBoundingClientRect();
       width = rect.width || 1;
       startX = e.clientX;
+      lastX = e.clientX;
+      startTime = performance.now();
       engineRef.current?.setPointer((e.clientX - rect.left) / rect.width, 1 - (e.clientY - rect.top) / rect.height);
       active = engineRef.current?.beginDrag() ?? false;
       if (active) {
@@ -728,12 +789,13 @@ export default function MorphSlider({
     };
     const onPointerMove = (e: PointerEvent) => {
       if (!active || e.pointerType === 'touch') return;
+      lastX = e.clientX;
       engineRef.current?.drag((e.clientX - startX) / width);
     };
     const onPointerUp = (e: PointerEvent) => {
       if (!active || e.pointerType === 'touch') return;
-      active = false;
-      engineRef.current?.endDrag();
+      lastX = e.clientX;
+      finishDrag();
     };
 
     // Dedicated Touch events (iOS Safari + Android Chrome)
@@ -744,7 +806,9 @@ export default function MorphSlider({
       const rect = el.getBoundingClientRect();
       width = rect.width || 1;
       startX = t.clientX;
+      lastX = t.clientX;
       startY = t.clientY;
+      startTime = performance.now();
       lockedAxis = null;
       active = false;
       engineRef.current?.setPointer((t.clientX - rect.left) / rect.width, 1 - (t.clientY - rect.top) / rect.height);
@@ -754,6 +818,7 @@ export default function MorphSlider({
       if (!t) return;
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
+      lastX = t.clientX;
       if (!lockedAxis) {
         if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
         lockedAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
@@ -761,24 +826,21 @@ export default function MorphSlider({
           active = engineRef.current?.beginDrag() ?? false;
         }
       }
-      if (lockedAxis === 'x' && active && !useFallback) {
-        engineRef.current?.drag(dx / width);
+      if (lockedAxis === 'x') {
+        if (e.cancelable) e.preventDefault();
+        if (active && !useFallback) {
+          engineRef.current?.drag(dx / width);
+        }
       }
     };
     const onTouchEnd = (e: TouchEvent) => {
-      if (lockedAxis === 'x') {
-        if (useFallback) {
-          const t = e.changedTouches[0];
-          if (t) {
-            const dx = t.clientX - startX;
-            if (Math.abs(dx) > 36) goFallback(dx < 0 ? index + 1 : index - 1);
-          }
-        } else if (active) {
-          active = false;
-          engineRef.current?.endDrag();
-        }
+      const t = e.changedTouches[0];
+      if (t) lastX = t.clientX;
+      if (lockedAxis === 'x' || active) {
+        finishDrag();
+      } else {
+        lockedAxis = null;
       }
-      lockedAxis = null;
     };
 
     el.addEventListener('pointerdown', onPointerDown);
@@ -786,8 +848,9 @@ export default function MorphSlider({
     el.addEventListener('pointerup', onPointerUp);
     el.addEventListener('pointercancel', onPointerUp);
     el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
       el.removeEventListener('pointerdown', onPointerDown);
@@ -797,8 +860,9 @@ export default function MorphSlider({
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [useFallback, goFallback, index]);
+  }, [useFallback, goFallback]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
