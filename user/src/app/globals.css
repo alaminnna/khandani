@@ -321,6 +321,57 @@
   will-change: transform, opacity;
 }
 
+/* Explicit class-based Hero light/dark theme (immune to OS prefers-color-scheme) */
+.kf-hero-section {
+  background-color: #fbf6ec;
+  color: #1a1a14;
+}
+.kf-hero-eyebrow {
+  color: #a36f0d;
+}
+.kf-hero-title {
+  color: #0b2e1f;
+}
+.kf-hero-subtitle {
+  color: #3d423a;
+}
+.kf-hero-secondary {
+  border: 1px solid rgba(11, 46, 31, 0.25);
+  background-color: rgba(255, 255, 255, 0.65);
+  color: #0b2e1f;
+}
+.kf-hero-secondary:hover {
+  background-color: #ffffff;
+}
+.kf-hero-media {
+  background-color: #efe7d6;
+}
+
+.dark .kf-hero-section {
+  background-color: #071710;
+  color: #f4f0e6;
+}
+.dark .kf-hero-eyebrow {
+  color: #e3b341;
+}
+.dark .kf-hero-title {
+  color: #f4f0e6;
+}
+.dark .kf-hero-subtitle {
+  color: #c8d6ce;
+}
+.dark .kf-hero-secondary {
+  border: 1px solid rgba(227, 179, 65, 0.35);
+  background-color: #0d2218;
+  color: #f4f0e6;
+}
+.dark .kf-hero-secondary:hover {
+  background-color: #153526;
+}
+.dark .kf-hero-media {
+  background-color: #0d2218;
+}
+
 /* =====================================================================
    Dedicated Dark Mode Overrides for Brand Hex Tokens (WCAG AA+)
    Excludes .print-receipt-only so thermal paper invoice stays white.
