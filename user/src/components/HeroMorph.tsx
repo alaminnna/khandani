@@ -30,6 +30,37 @@ function resolveFastHeroSrc(rawUrl: string): string {
   return rawUrl;
 }
 
+const DEFAULT_ACCENT_WORDS = [
+  'ঝাঁজের',
+  'ঝাঁজ',
+  'আস্থা',
+  'জাদু',
+  'খাঁটি',
+  'Flavor',
+  'Trust',
+  'Pure',
+];
+
+function splitWithAccent(
+  title: string,
+  customAccent?: string
+): { before: string; accent: string; after: string } | null {
+  const candidates = customAccent?.trim()
+    ? [customAccent.trim(), ...DEFAULT_ACCENT_WORDS]
+    : DEFAULT_ACCENT_WORDS;
+  for (const word of candidates) {
+    const idx = title.indexOf(word);
+    if (idx !== -1) {
+      return {
+        before: title.slice(0, idx),
+        accent: word,
+        after: title.slice(idx + word.length),
+      };
+    }
+  }
+  return null;
+}
+
 export function HeroMorph({
   slides,
   allSlides = [],
@@ -74,7 +105,10 @@ export function HeroMorph({
     ? currentCms?.secondary_button_text_en || 'Track Order'
     : currentCms?.secondary_button_text_bn || 'অর্ডার ট্র্যাক';
 
-  const parts = titleText.split(/(ঝাঁজ[\u09BE-\u09CD\u09D7]*র?)/);
+  const customAccent = isEn
+    ? (currentCms as HeroSlide & { accent_word_en?: string })?.accent_word_en
+    : (currentCms as HeroSlide & { accent_word_bn?: string })?.accent_word_bn;
+  const accentMatch = splitWithAccent(titleText, customAccent);
 
   return (
     <section className="kf-hero-section relative overflow-hidden border-b border-border transition-colors duration-200">
@@ -106,10 +140,11 @@ export function HeroMorph({
               animationDelay: '40ms',
             }}
           >
-            {parts.map((part, i) =>
-              part.startsWith('ঝাঁজ') ? (
-                <span key={i} className="relative inline-block text-[#C48F14]">
-                  {part}
+            {accentMatch ? (
+              <>
+                <span>{accentMatch.before}</span>
+                <span className="kf-hero-accent relative inline-block whitespace-nowrap">
+                  {accentMatch.accent}
                   <svg
                     viewBox="0 0 120 14"
                     aria-hidden="true"
@@ -124,9 +159,10 @@ export function HeroMorph({
                     />
                   </svg>
                 </span>
-              ) : (
-                <span key={i}>{part}</span>
-              )
+                <span>{accentMatch.after}</span>
+              </>
+            ) : (
+              <span>{titleText}</span>
             )}
           </h1>
 

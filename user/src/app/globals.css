@@ -332,6 +332,12 @@
 .kf-hero-title {
   color: #0b2e1f;
 }
+.kf-hero-accent {
+  color: #b57e08;
+}
+.dark .kf-hero-accent {
+  color: #e3b341;
+}
 .kf-hero-subtitle {
   color: #3d423a;
 }
