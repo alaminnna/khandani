@@ -28,10 +28,14 @@ import {
   type DeliveryZoneId,
 } from '@/lib/delivery';
 import {
+  loadBdCityAreas,
+  loadBdCityCorporations,
   loadBdDistricts,
   loadBdDivisions,
   loadBdUpazilas,
   resolveZoneFromGeo,
+  type BdCityArea,
+  type BdCityCorporation,
   type BdDistrict,
   type BdDivision,
   type BdUpazila,
@@ -142,6 +146,8 @@ export function SimpleOrderClient({
   const [divisions, setDivisions] = useState<BdDivision[]>([]);
   const [districts, setDistricts] = useState<BdDistrict[]>([]);
   const [upazilas, setUpazilas] = useState<BdUpazila[]>([]);
+  const [cityCorps, setCityCorps] = useState<BdCityCorporation[]>([]);
+  const [cityAreas, setCityAreas] = useState<BdCityArea[]>([]);
   const [geoLoaded, setGeoLoaded] = useState(false);
 
   const [selectedDivisionId, setSelectedDivisionId] = useState('');
@@ -184,12 +190,20 @@ export function SimpleOrderClient({
   // Load bangladesh-geocode JSONs (cached in memory)
   useEffect(() => {
     let active = true;
-    Promise.all([loadBdDivisions(), loadBdDistricts(), loadBdUpazilas()])
-      .then(([div, dist, upa]) => {
+    Promise.all([
+      loadBdDivisions(),
+      loadBdDistricts(),
+      loadBdUpazilas(),
+      loadBdCityCorporations(),
+      loadBdCityAreas(),
+    ])
+      .then(([div, dist, upa, ccs, areas]) => {
         if (!active) return;
         setDivisions(div);
         setDistricts(dist);
         setUpazilas(upa);
+        setCityCorps(ccs);
+        setCityAreas(areas);
         setGeoLoaded(true);
 
         // Priority 1: saved area from localStorage
@@ -267,11 +281,17 @@ export function SimpleOrderClient({
     persistArea(loc);
   };
 
+  const divisionMap = useMemo(() => new Map(divisions.map((d) => [d.id, d])), [divisions]);
   const districtMap = useMemo(() => new Map(districts.map((d) => [d.id, d])), [districts]);
 
   const filteredDistricts = useMemo(
     () => (selectedDivisionId ? districts.filter((d) => d.division_id === selectedDivisionId) : districts),
     [districts, selectedDivisionId]
+  );
+
+  const filteredCityCorps = useMemo(
+    () => (selectedDistrictId ? cityCorps.filter((c) => c.district_id === selectedDistrictId) : []),
+    [cityCorps, selectedDistrictId]
   );
 
   const filteredUpazilas = useMemo(
@@ -285,29 +305,77 @@ export function SimpleOrderClient({
     if (q.length < 2) return [];
     const out: SelectedLocation[] = [];
 
-    for (const d of districts) {
-      if (d.name.toLowerCase().includes(q) || d.bn_name.includes(raw)) {
+    // 1. City Corporation areas / thanas (Mirpur, Uttara, Dhanmondi, Agrabad, etc.)
+    for (const a of cityAreas) {
+      if (out.length >= 10) break;
+      if (a.name.toLowerCase().includes(q) || a.bn_name.includes(raw)) {
+        const d = districtMap.get(a.district_id);
+        const div = divisionMap.get(a.division_id);
+        if (!d || !div) continue;
         out.push({
-          label_bn: d.bn_name,
-          label_en: d.name,
+          label_bn: `${a.bn_name}, ${d.bn_name}, ${div.bn_name} বিভাগ`,
+          label_en: `${a.name}, ${d.name}, ${div.name}`,
+          zone: a.zone,
+          division_id: d.division_id,
+          district_id: d.id,
+          upazila_id: a.id,
+          district_name: d.name,
+          upazila_name: a.name,
+        });
+      }
+    }
+
+    // 2. City Corporations (all 12 official corporations)
+    for (const cc of cityCorps) {
+      if (out.length >= 14) break;
+      if (
+        cc.name.toLowerCase().includes(q) ||
+        cc.bn_name.includes(raw) ||
+        (cc.short_name && cc.short_name.toLowerCase().includes(q))
+      ) {
+        const d = districtMap.get(cc.district_id);
+        const div = divisionMap.get(cc.division_id);
+        if (!d || !div) continue;
+        out.push({
+          label_bn: `${cc.bn_name}, ${d.bn_name}, ${div.bn_name} বিভাগ`,
+          label_en: `${cc.name}, ${d.name}, ${div.name}`,
+          zone: cc.zone,
+          division_id: d.division_id,
+          district_id: d.id,
+          upazila_id: cc.id,
+          district_name: d.name,
+          upazila_name: cc.name,
+        });
+      }
+    }
+
+    // 3. Districts (64)
+    for (const d of districts) {
+      if (out.length >= 18) break;
+      if (d.name.toLowerCase().includes(q) || d.bn_name.includes(raw)) {
+        const div = divisionMap.get(d.division_id);
+        out.push({
+          label_bn: div ? `${d.bn_name}, ${div.bn_name} বিভাগ` : d.bn_name,
+          label_en: div ? `${d.name}, ${div.name}` : d.name,
           zone: resolveZoneFromGeo(d.name),
           division_id: d.division_id,
           district_id: d.id,
           district_name: d.name,
         });
       }
-      if (out.length >= 6) break;
     }
 
+    // 4. Upazilas (497)
     for (const u of upazilas) {
-      if (out.length >= 14) break;
+      if (out.length >= 24) break;
       if (u.name.toLowerCase().includes(q) || u.bn_name.includes(raw)) {
         const d = districtMap.get(u.district_id);
         if (!d) continue;
+        const div = divisionMap.get(d.division_id);
         out.push({
-          label_bn: `${u.bn_name}, ${d.bn_name}`,
-          label_en: `${u.name}, ${d.name}`,
-          zone: resolveZoneFromGeo(d.name, u.name),
+          label_bn: div ? `${u.bn_name}, ${d.bn_name}, ${div.bn_name} বিভাগ` : `${u.bn_name}, ${d.bn_name}`,
+          label_en: div ? `${u.name}, ${d.name}, ${div.name}` : `${u.name}, ${d.name}`,
+          zone: resolveZoneFromGeo(d.name, u.name, u.zone),
           division_id: d.division_id,
           district_id: d.id,
           upazila_id: u.id,
@@ -317,7 +385,7 @@ export function SimpleOrderClient({
       }
     }
     return out;
-  }, [searchQuery, districts, upazilas, districtMap]);
+  }, [searchQuery, districts, upazilas, cityCorps, cityAreas, districtMap, divisionMap]);
 
   const handleUseGps = async () => {
     setLocating(true);
@@ -326,10 +394,45 @@ export function SimpleOrderClient({
     try {
       const pos = await requestLocation();
       const { latitude, longitude } = pos.coords;
-      const [dList, uList] = await Promise.all([
+      const [dList, uList, aList] = await Promise.all([
         districts.length ? Promise.resolve(districts) : loadBdDistricts(),
         upazilas.length ? Promise.resolve(upazilas) : loadBdUpazilas(),
+        cityAreas.length ? Promise.resolve(cityAreas) : loadBdCityAreas(),
       ]);
+
+      // Check nearest city corporation area first (high accuracy inside Dhaka & divisional cities)
+      let bestArea: BdCityArea | null = null;
+      let minAreaKm = Infinity;
+      for (const a of aList) {
+        if (!a.lat || !a.lon) continue;
+        const km = haversineKm(latitude, longitude, parseFloat(a.lat), parseFloat(a.lon));
+        if (km < minAreaKm) {
+          minAreaKm = km;
+          bestArea = a;
+        }
+      }
+
+      if (bestArea && minAreaKm <= 10) {
+        const dist = dList.find((d) => d.id === bestArea!.district_id);
+        const div = divisionMap.get(bestArea.division_id);
+        if (dist) {
+          const loc: SelectedLocation = {
+            label_bn: div ? `${bestArea.bn_name}, ${dist.bn_name}, ${div.bn_name} বিভাগ` : `${bestArea.bn_name}, ${dist.bn_name}`,
+            label_en: div ? `${bestArea.name}, ${dist.name}, ${div.name}` : `${bestArea.name}, ${dist.name}`,
+            zone: bestArea.zone,
+            division_id: dist.division_id,
+            district_id: dist.id,
+            upazila_id: bestArea.id,
+            district_name: dist.name,
+            upazila_name: bestArea.name,
+          };
+          applyLocation(loc, 'gps');
+          setGeoHint(
+            isEn ? `Location detected: ${loc.label_en}` : `লোকেশন শনাক্ত হয়েছে: ${loc.label_bn}`
+          );
+          return;
+        }
+      }
 
       let bestDist: BdDistrict | null = null;
       let minDist = Infinity;
@@ -368,11 +471,12 @@ export function SimpleOrderClient({
         }
       }
 
-      const zone = resolveZoneFromGeo(bestDist.name, bestUpa?.name);
+      const zone = resolveZoneFromGeo(bestDist.name, bestUpa?.name, bestUpa?.zone);
+      const div = divisionMap.get(bestDist.division_id);
       const loc: SelectedLocation = bestUpa
         ? {
-            label_bn: `${bestUpa.bn_name}, ${bestDist.bn_name}`,
-            label_en: `${bestUpa.name}, ${bestDist.name}`,
+            label_bn: div ? `${bestUpa.bn_name}, ${bestDist.bn_name}, ${div.bn_name} বিভাগ` : `${bestUpa.bn_name}, ${bestDist.bn_name}`,
+            label_en: div ? `${bestUpa.name}, ${bestDist.name}, ${div.name}` : `${bestUpa.name}, ${bestDist.name}`,
             zone,
             division_id: bestDist.division_id,
             district_id: bestDist.id,
@@ -381,8 +485,8 @@ export function SimpleOrderClient({
             upazila_name: bestUpa.name,
           }
         : {
-            label_bn: bestDist.bn_name,
-            label_en: bestDist.name,
+            label_bn: div ? `${bestDist.bn_name}, ${div.bn_name} বিভাগ` : bestDist.bn_name,
+            label_en: div ? `${bestDist.name}, ${div.name}` : bestDist.name,
             zone,
             division_id: bestDist.division_id,
             district_id: bestDist.id,
@@ -1086,37 +1190,88 @@ export function SimpleOrderClient({
                   </div>
                 )}
 
-                {/* Step 3: Upazila / City Pills */}
+                {/* Step 3: City Corporations (if any) + Upazila Pills */}
                 {divisionSelected && selectedDistrictId && (
-                  <div className="animate-fade-up space-y-2.5">
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {filteredUpazilas.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            const d = districtMap.get(selectedDistrictId);
-                            if (!d) return;
-                            setSelectedUpazilaId(u.id);
-                            applyLocation(
-                              {
-                                label_bn: `${u.bn_name}, ${d.bn_name}`,
-                                label_en: `${u.name}, ${d.name}`,
-                                zone: resolveZoneFromGeo(d.name, u.name),
-                                division_id: d.division_id,
-                                district_id: d.id,
-                                upazila_id: u.id,
-                                district_name: d.name,
-                                upazila_name: u.name,
-                              },
-                              'manual'
+                  <div className="animate-fade-up space-y-3">
+                    {filteredCityCorps.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="font-bn text-xs font-bold text-[#0B2E1F]">
+                          {isEn ? 'City Corporation' : 'সিটি কর্পোরেশন'}
+                        </p>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {filteredCityCorps.map((cc) => {
+                            const ccQuote = calculateDeliveryQuote(cc.zone, rawWeightKg, subtotal);
+                            return (
+                              <button
+                                key={cc.id}
+                                type="button"
+                                onClick={() => {
+                                  const d = districtMap.get(selectedDistrictId);
+                                  const div = d ? divisionMap.get(d.division_id) : undefined;
+                                  if (!d) return;
+                                  setSelectedUpazilaId(cc.id);
+                                  applyLocation(
+                                    {
+                                      label_bn: div ? `${cc.bn_name}, ${d.bn_name}, ${div.bn_name} বিভাগ` : `${cc.bn_name}, ${d.bn_name}`,
+                                      label_en: div ? `${cc.name}, ${d.name}, ${div.name}` : `${cc.name}, ${d.name}`,
+                                      zone: cc.zone,
+                                      division_id: d.division_id,
+                                      district_id: d.id,
+                                      upazila_id: cc.id,
+                                      district_name: d.name,
+                                      upazila_name: cc.name,
+                                    },
+                                    'manual'
+                                  );
+                                }}
+                                className="flex min-h-[52px] items-center justify-between gap-2 rounded-2xl border-2 border-[#D9A441] bg-[#F3ECDD] px-3.5 text-left text-[15px] font-bn font-bold text-[#0B2E1F] hover:bg-[#EAE0CA] active:scale-[0.98] transition-all"
+                              >
+                                <span className="truncate">{isEn ? cc.name : cc.bn_name}</span>
+                                <span className="shrink-0 rounded-full bg-[#0B2E1F] px-2.5 py-0.5 text-[11px] font-bold text-[#E3B341] tabular-nums">
+                                  {ccQuote.is_free ? (isEn ? 'FREE' : 'ফ্রি') : formatBdt(ccQuote.customer_charge)}
+                                </span>
+                              </button>
                             );
-                          }}
-                          className="min-h-[48px] rounded-2xl border-2 border-[#E6DAC6] bg-[#FBF6EC] px-3 text-[15px] font-bn font-semibold text-[#0B2E1F] hover:border-[#D9A441] hover:bg-[#F3ECDD] active:scale-[0.98] transition-all"
-                        >
-                          {isEn ? u.name : u.bn_name}
-                        </button>
-                      ))}
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <div className="space-y-1.5">
+                      {filteredCityCorps.length > 0 && (
+                        <p className="font-bn text-xs font-bold text-[#5B6056]">
+                          {isEn ? 'Upazilas' : 'উপজেলা সমূহ'}
+                        </p>
+                      )}
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {filteredUpazilas.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              const d = districtMap.get(selectedDistrictId);
+                              const div = d ? divisionMap.get(d.division_id) : undefined;
+                              if (!d) return;
+                              setSelectedUpazilaId(u.id);
+                              applyLocation(
+                                {
+                                  label_bn: div ? `${u.bn_name}, ${d.bn_name}, ${div.bn_name} বিভাগ` : `${u.bn_name}, ${d.bn_name}`,
+                                  label_en: div ? `${u.name}, ${d.name}, ${div.name}` : `${u.name}, ${d.name}`,
+                                  zone: resolveZoneFromGeo(d.name, u.name, u.zone),
+                                  division_id: d.division_id,
+                                  district_id: d.id,
+                                  upazila_id: u.id,
+                                  district_name: d.name,
+                                  upazila_name: u.name,
+                                },
+                                'manual'
+                              );
+                            }}
+                            className="min-h-[48px] rounded-2xl border-2 border-[#E6DAC6] bg-[#FBF6EC] px-3 text-[15px] font-bn font-semibold text-[#0B2E1F] hover:border-[#D9A441] hover:bg-[#F3ECDD] active:scale-[0.98] transition-all"
+                          >
+                            {isEn ? u.name : u.bn_name}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}

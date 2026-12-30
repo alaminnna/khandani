@@ -5,6 +5,7 @@ export interface BdDistrict {
   division_id: string;
   name: string;
   bn_name: string;
+  bbs_code?: string;
   lat: string;
   lon: string;
 }
@@ -12,8 +13,38 @@ export interface BdDistrict {
 export interface BdUpazila {
   id: string;
   district_id: string;
+  division_id?: string;
   name: string;
   bn_name: string;
+  bbs_code?: string;
+  lat?: string;
+  lon?: string;
+  zone?: DeliveryZoneId;
+}
+
+export interface BdCityCorporation {
+  id: string;
+  district_id: string;
+  division_id: string;
+  name: string;
+  bn_name: string;
+  short_name?: string;
+  bbs_code?: string;
+  lat?: string;
+  lon?: string;
+  zone: DeliveryZoneId;
+}
+
+export interface BdCityArea {
+  id: string;
+  city_corp_id: string;
+  district_id: string;
+  division_id: string;
+  name: string;
+  bn_name: string;
+  lat?: string;
+  lon?: string;
+  zone: DeliveryZoneId;
 }
 
 interface PhpMyAdminTable<T> {
@@ -21,26 +52,12 @@ interface PhpMyAdminTable<T> {
   data?: T[];
 }
 
-const SUBURB_UPAZILA_NAMES = new Set([
-  'savar',
-  'keraniganj',
-  'dhamrai',
-  'dohar',
-  'nawabganj',
-  'gazipur sadar',
-  'kaliakair',
-  'kapasia',
-  'sreepur',
-  'kaliganj',
-  'narayanganj sadar',
-  'bandar',
-  'sonargaon',
-  'rupganj',
-  'araihazar',
-]);
+const DHAKA_SUBURB_UPAZILAS = new Set(['savar', 'keraniganj', 'dhamrai', 'dohar', 'nawabganj']);
 
 let cachedDistricts: BdDistrict[] | null = null;
 let cachedUpazilas: BdUpazila[] | null = null;
+let cachedCityCorps: BdCityCorporation[] | null = null;
+let cachedCityAreas: BdCityArea[] | null = null;
 
 async function fetchTableData<T>(url: string): Promise<T[]> {
   const res = await fetch(url);
@@ -62,11 +79,33 @@ export async function loadBdUpazilas(): Promise<BdUpazila[]> {
   return cachedUpazilas;
 }
 
-export function resolveZoneFromGeo(districtName: string, upazilaName?: string): DeliveryZoneId {
+export async function loadBdCityCorporations(): Promise<BdCityCorporation[]> {
+  if (cachedCityCorps) return cachedCityCorps;
+  cachedCityCorps = await fetchTableData<BdCityCorporation>('/geo/city_corporations.json');
+  return cachedCityCorps;
+}
+
+export async function loadBdCityAreas(): Promise<BdCityArea[]> {
+  if (cachedCityAreas) return cachedCityAreas;
+  cachedCityAreas = await fetchTableData<BdCityArea>('/geo/city_areas.json');
+  return cachedCityAreas;
+}
+
+export function resolveZoneFromGeo(
+  districtName: string,
+  upazilaOrAreaName?: string,
+  explicitZone?: DeliveryZoneId
+): DeliveryZoneId {
+  if (explicitZone) return explicitZone;
   const d = districtName.trim().toLowerCase();
-  const u = (upazilaName || '').trim().toLowerCase();
-  if (u && SUBURB_UPAZILA_NAMES.has(u)) return 'dhaka_suburb';
+  const u = (upazilaOrAreaName || '').trim().toLowerCase();
+  if (d === 'dhaka') {
+    if (u && (u.includes('north city') || u.includes('south city') || u === 'dncc' || u === 'dscc')) {
+      return 'inside_dhaka';
+    }
+    if (u && DHAKA_SUBURB_UPAZILAS.has(u)) return 'dhaka_suburb';
+    return 'inside_dhaka';
+  }
   if (d === 'gazipur' || d === 'narayanganj') return 'dhaka_suburb';
-  if (d === 'dhaka') return 'inside_dhaka';
   return 'outside_dhaka';
 }
