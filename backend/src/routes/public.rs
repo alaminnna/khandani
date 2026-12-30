@@ -609,6 +609,7 @@ pub async fn get_media_proxy(
             let mut builder = axum::http::Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, content_type)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                 .header(
                     header::CACHE_CONTROL,
                     "public, max-age=31536000, immutable",

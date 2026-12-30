@@ -89,10 +89,12 @@ async fn main() {
         .unwrap_or((0,));
     println!("MEDIA_REGISTERED_NEW={registered} TOTAL_MEDIA_ROWS={total_media}");
 
-    // 2. Push existing `slide-1` to sort_order 6 (kept safely as backup)
-    let _ = sqlx::query("UPDATE hero_slides SET sort_order = 6 WHERE id = 'slide-1'")
+    // 2. Remove old `slide-1` so CMS has ONLY the 5 new active hero slides
+    let del_old = sqlx::query("DELETE FROM hero_slides WHERE id = 'slide-1'")
         .execute(&pool)
-        .await;
+        .await
+        .expect("Failed deleting old slide-1");
+    println!("DELETED_OLD_SLIDE_1 rows={}", del_old.rows_affected());
 
     // 3. Upsert the 5 supplied hero slides in exact order 1–5
     let slides = [

@@ -31,6 +31,7 @@ export default async function HomePage() {
     <div className="animate-page-enter bg-background">
       <HeroMorph
         slides={heroItems}
+        allSlides={activeSlides}
         activeSlide={mainSlide}
         autoplayDelay={settings.hero_autoplay_sec ?? 5}
       />

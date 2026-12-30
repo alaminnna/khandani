@@ -34,7 +34,7 @@ export async function getCategories(): Promise<Category[]> {
 
 export async function getHeroSlides(): Promise<HeroSlide[]> {
   if (USE_MOCKS) return SEED_HERO_SLIDES.filter((s) => s.active).sort((a, b) => a.order - b.order);
-  return serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 120);
+  return serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 60);
 }
 
 export async function getActiveProducts(params?: {
