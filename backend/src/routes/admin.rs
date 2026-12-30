@@ -1577,10 +1577,10 @@ fn build_masked_integrations(raw: &Value) -> Value {
     json!({
         "analytics": {
             "ga4_enabled": raw.pointer("/analytics/ga4_enabled").and_then(Value::as_bool).unwrap_or(false),
-            "ga4_measurement_id": raw.pointer("/analytics/ga4_measurement_id").and_then(Value::as_str).unwrap_or("G-CY0C2YLGVD"),
+            "ga4_measurement_id": raw.pointer("/analytics/ga4_measurement_id").and_then(Value::as_str).unwrap_or(""),
             "ga4_meta": empty_meta,
             "gtm_enabled": raw.pointer("/analytics/gtm_enabled").and_then(Value::as_bool).unwrap_or(false),
-            "gtm_container_id": raw.pointer("/analytics/gtm_container_id").and_then(Value::as_str).unwrap_or("GTM-KMHWLN56"),
+            "gtm_container_id": raw.pointer("/analytics/gtm_container_id").and_then(Value::as_str).unwrap_or(""),
             "gtm_meta": empty_meta,
             "meta_pixel_enabled": raw.pointer("/analytics/meta_pixel_enabled").and_then(Value::as_bool).unwrap_or(false),
             "meta_pixel_id": raw.pointer("/analytics/meta_pixel_id").and_then(Value::as_str).unwrap_or(""),
@@ -1794,11 +1794,34 @@ pub async fn test_integration(
             "tested_at": now
         })))
     } else {
-        Ok(Json(json!({
-            "ok": false,
-            "message": format!("Test endpoint for '{provider}' is not configured yet."),
-            "tested_at": now
-        })))
+        let raw = load_raw_integrations(pool).await;
+        let check = |ptr: &str, label: &str, prefix: Option<&str>| {
+            let v = raw.pointer(ptr).and_then(Value::as_str).unwrap_or("").trim();
+            if v.is_empty() {
+                (false, format!("{label} সেভ করা নেই। আগে সেভ করে Test করুন।"))
+            } else if let Some(pfx) = prefix {
+                if !v.starts_with(pfx) {
+                    (false, format!("{label} format ভুল ({pfx}... হওয়া উচিত)।"))
+                } else {
+                    (true, format!("{label} configured and ready."))
+                }
+            } else {
+                (true, format!("{label} configured and ready."))
+            }
+        };
+        let (ok, message) = match provider.as_str() {
+            "gtm" => check("/analytics/gtm_container_id", "GTM Container ID", Some("GTM-")),
+            "ga4" => check("/analytics/ga4_measurement_id", "GA4 Measurement ID", Some("G-")),
+            "meta_pixel" => check("/analytics/meta_pixel_id", "Meta Pixel ID", None),
+            "meta_capi" => check("/analytics/meta_capi_token", "Meta CAPI Token", None),
+            "tiktok_pixel" => check("/analytics/tiktok_pixel_id", "TikTok Pixel ID", None),
+            "sms" => check("/sms/api_key", "SMS API Key", None),
+            "bkash" => check("/payments/bkash_app_key", "bKash App Key", None),
+            "nagad" => check("/payments/nagad_merchant_id", "Nagad Merchant ID", None),
+            "sslcommerz" => check("/payments/sslcommerz_store_id", "SSLCommerz Store ID", None),
+            _ => (false, format!("Provider '{provider}' is not configured yet.")),
+        };
+        Ok(Json(json!({ "ok": ok, "message": message, "tested_at": now })))
     }
 }
 
