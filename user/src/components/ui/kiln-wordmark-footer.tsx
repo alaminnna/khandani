@@ -434,7 +434,7 @@ const CSS =
   ".kwf-col h3{font-size:inherit;font-weight:700;margin-bottom:.45em;opacity:.85}" +
   ".kwf-cols{display:flex;gap:.35em 1.1em;flex-wrap:wrap}" +
   ".kwf-cols ul{display:flex;flex-direction:column;gap:.16em}" +
-  ".kwf-addr p{white-space:pre}" +
+  ".kwf-addr p{white-space:pre-wrap;text-transform:none;word-break:break-word}" +
   ".kwf-link{position:relative;display:inline-block;padding:0 .18em;margin:0 -.18em;transition:color .25s}" +
   ".kwf-link::before{content:'';position:absolute;inset:-.06em 0;background:var(--kwf-ink);transform:scaleX(0);transform-origin:right;transition:transform .35s cubic-bezier(.7,0,.2,1);z-index:-1}" +
   ".kwf-link:hover,.kwf-link:focus-visible{color:var(--kwf-surface)}" +
@@ -451,15 +451,16 @@ const CSS =
   ".kwf-reg{flex:1;min-width:0;opacity:.85}" +
   ".kwf-legal{display:flex;gap:.5em;white-space:nowrap}" +
   "@container (max-width: 720px){" +
-  ".kwf-in-wrap{padding:12px 14px 10px}" +
-  ".kwf-top{min-height:0;margin-bottom:10px}" +
-  ".kwf-motto{font-size:clamp(20px,5.5cqw,26px)}" +
-  ".kwf-row{grid-template-columns:1fr 1fr;gap:10px 12px;font-size:11px;margin-top:2px}" +
+  ".kwf-in-wrap{padding:18px 16px calc(84px + env(safe-area-inset-bottom, 0px))}" +
+  ".kwf-top{min-height:0;margin-bottom:14px}" +
+  ".kwf-motto{font-size:clamp(22px,6cqw,28px)}" +
+  ".kwf-row{grid-template-columns:1fr 1fr;gap:14px 12px;font-size:11.5px;margin-top:4px}" +
   ".kwf-nav{grid-column:1 / -1;grid-row:2}" +
-  ".kwf-col h3{margin-bottom:.35em}" +
-  ".kwf-cols{gap:.25em 1em}" +
-  ".kwf-word{margin-top:10px;height:46px}" +
-  ".kwf-bar{flex-wrap:wrap;gap:3px 10px;padding:6px 10px;margin-top:8px;font-size:9.5px}" +
+  ".kwf-col h3{margin-bottom:.45em}" +
+  ".kwf-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px}" +
+  ".kwf-word{margin-top:14px;height:48px}" +
+  ".kwf-bar{flex-direction:column;align-items:flex-start;gap:6px;padding:10px 12px;margin-top:10px;font-size:10.5px}" +
+  ".kwf-legal{flex-wrap:wrap;white-space:normal;gap:6px 8px}" +
   ".kwf-reg{flex-basis:100%;order:3}" +
   "}" +
   "@media (prefers-reduced-motion: reduce){" +

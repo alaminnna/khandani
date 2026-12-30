@@ -50,10 +50,6 @@ export function SiteFooter({
         label: isEn ? 'Call' : 'কল করুন',
         href: `tel:${settings.support_phone.replace(/\s/g, '')}`,
       },
-      {
-        label: supportEmail,
-        href: `mailto:${supportEmail}`,
-      },
     ],
   ];
 
@@ -68,7 +64,7 @@ export function SiteFooter({
       <KilnWordmarkFooter
         brand={isEn ? settings.site_name : settings.site_name_bn}
         wordmark="khandani"
-        eyebrow={isEn ? 'Khandani Foods · Dhaka' : 'আমাদের ঐতিহ্য ও বিশুদ্ধতা'}
+        eyebrow={isEn ? 'Khandani Food · Dhaka' : 'আমাদের ঐতিহ্য ও বিশুদ্ধতা'}
         eyebrowFont={
           isEn
             ? '"Palm Coffee", cursive'
