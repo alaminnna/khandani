@@ -19,6 +19,8 @@ pub struct Config {
     pub b2_key_id: String,
     pub b2_application_key: String,
     pub b2_public_cdn_base: String,
+    pub mail_from: String,
+    pub mail_from_name: String,
 }
 
 impl Config {
@@ -70,6 +72,10 @@ impl Config {
             b2_key_id: env::var("B2_KEY_ID").unwrap_or_default(),
             b2_application_key: env::var("B2_APPLICATION_KEY").unwrap_or_default(),
             b2_public_cdn_base: env::var("B2_PUBLIC_CDN_BASE").unwrap_or_default(),
+            mail_from: env::var("MAIL_FROM")
+                .unwrap_or_else(|_| "info@khandanifood.bd".to_string()),
+            mail_from_name: env::var("MAIL_FROM_NAME")
+                .unwrap_or_else(|_| "Khandani Food".to_string()),
         }
     }
 }

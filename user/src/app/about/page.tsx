@@ -86,6 +86,32 @@ export default function AboutPage() {
               en="No account creation required. Order in under a minute with just your name, phone number, and address — inspect the parcel and pay on delivery."
             />
           </p>
+          <p className="text-sm text-muted-foreground">
+            <Bi
+              bn={
+                <>
+                  যেকোনো তথ্যের জন্য ইমেইল করুন:{' '}
+                  <a
+                    href="mailto:info@khandanifood.bd"
+                    className="font-mono font-semibold text-foreground underline underline-offset-4"
+                  >
+                    info@khandanifood.bd
+                  </a>
+                </>
+              }
+              en={
+                <>
+                  For any inquiry, email us at{' '}
+                  <a
+                    href="mailto:info@khandanifood.bd"
+                    className="font-mono font-semibold text-foreground underline underline-offset-4"
+                  >
+                    info@khandanifood.bd
+                  </a>
+                </>
+              }
+            />
+          </p>
           <div className="pt-2">
             <Link prefetch={false}
               href="/products"

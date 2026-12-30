@@ -1,28 +1,29 @@
 import type { Metadata } from 'next';
-import { Facebook, MapPin, Phone, Clock } from 'lucide-react';
+import { Facebook, Mail, MapPin, Phone, Clock } from 'lucide-react';
 import { getPublicSettings } from '@/lib/api-server';
 import { Bi, DocsHeader, DocsSection } from '@/components/DocsPageShell';
 
 export const metadata: Metadata = {
-  title: 'যোগাযোগ (Contact Us) — খানদানী ফুডস',
-  description: 'অর্ডার, ডেলিভারি বা যেকোনো তথ্যের জন্য খানদানী ফুডসের হটলাইন +880 18 9631 5082 নম্বরে সরাসরি যোগাযোগ করুন।',
+  title: 'যোগাযোগ (Contact Us) — Khandani Food BD',
+  description: 'অর্ডার, ডেলিভারি বা যেকোনো তথ্যের জন্য খানদানী ফুডের হটলাইন +880 18 9631 5082 বা info@khandanifood.bd ইমেইলে যোগাযোগ করুন।',
   keywords: [
-    'Khandani Foods contact',
-    'খানদানী ফুডস যোগাযোগ',
-    'খানদানী ফুডস ফোন নম্বর',
-    'order mustard oil Dhaka phone',
+    'Khandani Food BD contact',
+    'খানদানী ফুড যোগাযোগ',
+    'info@khandanifood.bd',
+    'খানদানী ফুড ফোন নম্বর',
   ],
   alternates: { canonical: '/contact' },
   openGraph: {
     url: '/contact',
-    title: 'যোগাযোগ — খানদানী ফুডস',
-    description: 'হটলাইন +880 18 9631 5082 · সকাল ১০টা – রাত ১০টা (প্রতিদিন)।',
+    title: 'যোগাযোগ — Khandani Food BD',
+    description: 'হটলাইন +880 18 9631 5082 · info@khandanifood.bd · সকাল ১০টা – রাত ১০টা (প্রতিদিন)।',
   },
 };
 
 export default async function ContactPage() {
   const s = await getPublicSettings();
   const tel = s.support_phone.replace(/\s/g, '');
+  const email = s.support_email || 'info@khandanifood.bd';
 
   return (
     <article className="mx-auto max-w-4xl px-4 py-10 sm:px-6 sm:py-14 space-y-8">
@@ -35,7 +36,7 @@ export default async function ContactPage() {
         subtitleEn="Reach out directly for orders, delivery updates, product questions, or feedback."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <a
           href={`tel:${tel}`}
           className="rounded-2xl border border-border bg-card p-6 space-y-2 hover:border-[#D9A441] transition-colors"
@@ -46,7 +47,20 @@ export default async function ContactPage() {
           <p className="font-bn text-xs font-semibold text-muted-foreground">
             <Bi bn="ফোন সাপোর্ট" en="Phone Support" />
           </p>
-          <p className="font-mono text-lg font-bold text-foreground">{s.support_phone}</p>
+          <p className="font-mono text-base font-bold text-foreground">{s.support_phone}</p>
+        </a>
+
+        <a
+          href={`mailto:${email}`}
+          className="rounded-2xl border border-border bg-card p-6 space-y-2 hover:border-[#D9A441] transition-colors"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-[#A36F0D] dark:text-[#E3B341]">
+            <Mail className="h-5 w-5" />
+          </span>
+          <p className="font-bn text-xs font-semibold text-muted-foreground">
+            <Bi bn="ইমেইল সাপোর্ট" en="Email Support" />
+          </p>
+          <p className="font-mono text-sm font-bold text-foreground break-all">{email}</p>
         </a>
 
         <a

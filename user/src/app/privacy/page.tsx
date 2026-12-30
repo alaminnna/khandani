@@ -101,14 +101,28 @@ export default async function PrivacyPage() {
             <Bi
               bn={
                 <>
-                  আপনার তথ্য সংশোধন বা মুছে ফেলার অনুরোধ জানাতে সরাসরি কল করুন:{' '}
-                  <strong className="font-mono text-foreground">{s.support_phone}</strong>।
+                  আপনার তথ্য সংশোধন বা মুছে ফেলার অনুরোধ জানাতে কল করুন:{' '}
+                  <strong className="font-mono text-foreground">{s.support_phone}</strong> অথবা ইমেইল করুন:{' '}
+                  <a
+                    href={`mailto:${s.support_email || 'info@khandanifood.bd'}`}
+                    className="font-mono font-semibold text-foreground underline underline-offset-4"
+                  >
+                    {s.support_email || 'info@khandanifood.bd'}
+                  </a>
+                  ।
                 </>
               }
               en={
                 <>
-                  To request correction or deletion of your order data, call us directly at{' '}
-                  <strong className="font-mono text-foreground">{s.support_phone}</strong>.
+                  To request correction or deletion of your order data, call{' '}
+                  <strong className="font-mono text-foreground">{s.support_phone}</strong> or email{' '}
+                  <a
+                    href={`mailto:${s.support_email || 'info@khandanifood.bd'}`}
+                    className="font-mono font-semibold text-foreground underline underline-offset-4"
+                  >
+                    {s.support_email || 'info@khandanifood.bd'}
+                  </a>
+                  .
                 </>
               }
             />

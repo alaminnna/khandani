@@ -5,9 +5,9 @@ import { DocsHeader } from '@/components/DocsPageShell';
 export const runtime = 'edge';
 
 export const metadata: Metadata = {
-  title: 'শর্তাবলী (Terms & Conditions) | Khandani Foods',
+  title: 'শর্তাবলী (Terms & Conditions) | Khandani Food BD',
   description:
-    'খানদানী ফুডসের অর্ডার, মূল্য, ক্যাশ অন ডেলিভারি, বাতিলকরণ, রিটার্ন ও দায়বদ্ধতা সংক্রান্ত শর্তাবলী।',
+    'খানদানী ফুডের অর্ডার, মূল্য, ক্যাশ অন ডেলিভারি, বাতিলকরণ, রিটার্ন ও দায়বদ্ধতা সংক্রান্ত শর্তাবলী।',
   alternates: { canonical: '/terms' },
 };
 
@@ -67,6 +67,10 @@ export default function TermsPage() {
             যেকোনো প্রয়োজনে সকাল ৯টা–রাত ৯টার মধ্যে কল করুন:{' '}
             <a href="tel:+8801896315082" className="font-mono font-semibold text-foreground hover:underline">
               +880 18 9631 5082
+            </a>{' '}
+            অথবা ইমেইল করুন:{' '}
+            <a href="mailto:info@khandanifood.bd" className="font-mono font-semibold text-foreground hover:underline">
+              info@khandanifood.bd
             </a>
             ।
           </p>

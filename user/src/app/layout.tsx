@@ -134,6 +134,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     'khandanifood.bd',
   ];
 
+  const supportEmail = settings.support_email || 'info@khandanifood.bd';
+
   const orgSchema = {
     '@context': 'https://schema.org',
     '@type': 'Organization',
@@ -141,6 +143,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     alternateName: brandAliases,
     url: settings.canonical_domain,
     logo: logoUrl,
+    email: supportEmail,
     telephone: settings.support_phone,
     areaServed: 'BD',
     address: {
@@ -150,6 +153,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     },
     contactPoint: {
       '@type': 'ContactPoint',
+      email: supportEmail,
       telephone: settings.support_phone,
       contactType: 'customer service',
       areaServed: 'BD',
@@ -168,6 +172,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     url: settings.canonical_domain,
     image: `${settings.canonical_domain}/images/og-khandani.jpg`,
     logo: logoUrl,
+    email: supportEmail,
     telephone: settings.support_phone,
     currenciesAccepted: 'BDT',
     paymentAccepted: 'Cash on Delivery',

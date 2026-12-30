@@ -4,6 +4,7 @@ export interface PublicSettings {
   logo: string;
   favicon: string;
   support_phone: string;
+  support_email?: string;
   whatsapp_number: string;
   address: string;
   address_bn: string;

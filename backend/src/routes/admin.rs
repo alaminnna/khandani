@@ -1779,7 +1779,7 @@ fn build_masked_integrations(raw: &Value) -> Value {
         },
         "store": {
             "site_name": "Khandani Food", "site_name_bn": "খানদানী ফুড", "logo": "/images/khandani-logo.png", "favicon": "/favicon.ico",
-            "phone": "+880 18 9631 5082", "whatsapp": "+880 18 9631 5082", "email": "owner@khandanifood.bd",
+            "phone": "+880 18 9631 5082", "whatsapp": "+880 18 9631 5082", "email": "info@khandanifood.bd",
             "address": "Dhaka, Bangladesh", "address_bn": "ঢাকা, বাংলাদেশ",
             "facebook": "https://www.facebook.com/food.khandani", "youtube": "", "instagram": "", "tiktok": "",
             "delivery_inside_dhaka_bdt": 70, "delivery_outside_dhaka_bdt": 125, "free_delivery_threshold_bdt": 3000,

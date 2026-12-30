@@ -40,6 +40,7 @@ export function SiteFooter({
     ],
   ];
 
+  const supportEmail = settings.support_email || 'info@khandanifood.bd';
   const socials: KilnLink[][] = [
     [
       ...(settings.facebook
@@ -48,6 +49,10 @@ export function SiteFooter({
       {
         label: isEn ? 'Call' : 'কল করুন',
         href: `tel:${settings.support_phone.replace(/\s/g, '')}`,
+      },
+      {
+        label: supportEmail,
+        href: `mailto:${supportEmail}`,
       },
     ],
   ];
@@ -84,7 +89,7 @@ export function SiteFooter({
         address={[
           isEn ? 'Dhaka, Bangladesh' : settings.address_bn,
           `↳ ${settings.support_phone}`,
-          isEn ? 'Cash on Delivery' : 'ক্যাশ অন ডেলিভারি',
+          supportEmail,
         ]}
         navigationTitle={isEn ? 'Navigation' : 'নেভিগেশন'}
         navigation={navigation}

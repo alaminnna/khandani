@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/delivery-return' },
   openGraph: {
     url: '/delivery-return',
-    title: 'ডেলিভারি ও রিটার্ন নীতি — খানদানী ফুডস',
+    title: 'ডেলিভারি ও রিটার্ন নীতি — Khandani Food BD',
     description:
       'ঢাকা থেকে সারা বাংলাদেশে ওজন-ভিত্তিক স্বচ্ছ ডেলিভারি চার্জ ও ক্যাশ অন ডেলিভারি।',
   },
@@ -187,7 +187,14 @@ export default async function DeliveryReturnPage() {
                 bn={
                   <>
                     পণ্য গ্রহণের পর কোনো সমস্যা থাকলে ২৪ ঘণ্টার মধ্যে{' '}
-                    <strong className="font-mono text-foreground">{s.support_phone}</strong> নম্বরে কল করে জানান — আমরা বিনামূল্যে পরিবর্তন করে দেব।
+                    <strong className="font-mono text-foreground">{s.support_phone}</strong> নম্বরে কল করুন বা{' '}
+                    <a
+                      href={`mailto:${s.support_email || 'info@khandanifood.bd'}`}
+                      className="font-mono font-semibold text-foreground underline"
+                    >
+                      {s.support_email || 'info@khandanifood.bd'}
+                    </a>{' '}
+                    ইমেইলে জানান — আমরা বিনামূল্যে পরিবর্তন করে দেব।
                   </>
                 }
                 en={

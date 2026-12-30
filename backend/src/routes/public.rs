@@ -254,6 +254,7 @@ pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
         "logo": "/images/khandani-logo.png",
         "favicon": "/images/khandani-logo.png",
         "support_phone": "+880 18 9631 5082",
+        "support_email": state.config.mail_from,
         "whatsapp_number": "8801896315082",
         "address": "Dhaka, Bangladesh",
         "address_bn": "ঢাকা, বাংলাদেশ",
