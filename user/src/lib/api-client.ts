@@ -9,7 +9,7 @@ import {
   type DeliveryEngineConfig,
 } from './delivery';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/+$/, '');
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1').replace(/\/+$/, '');
 const USE_MOCKS = (process.env.NEXT_PUBLIC_USE_MOCKS ?? 'true') === 'true';
 const MOCK_ORDERS_KEY = 'kf_next_mock_orders_v1';
 const DELIVERY_CFG_KEY = 'kf_delivery_config_v1';

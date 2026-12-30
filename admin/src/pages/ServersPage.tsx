@@ -8,6 +8,7 @@ import {
   Server,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { BASE_URL } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
@@ -25,14 +26,24 @@ interface NodeState {
 }
 
 const SERVERS_KEY = 'kf_admin_api_servers_v1';
-const DEFAULT_SERVERS = ['http://localhost:8080'];
+const PROD_PRIMARY_SERVER = BASE_URL.replace(/\/api\/v1\/?$/, '') || 'https://khandani.onrender.com';
+const DEFAULT_SERVERS = [PROD_PRIMARY_SERVER];
+
+function isLocalUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
+}
 
 function loadUrls(): string[] {
   try {
     const raw = localStorage.getItem(SERVERS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as string[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed.slice(0, 4);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleaned = import.meta.env.DEV
+          ? parsed
+          : parsed.filter((u) => typeof u === 'string' && !isLocalUrl(u));
+        if (cleaned.length > 0) return cleaned.slice(0, 4);
+      }
     }
   } catch {
     // ignore
@@ -120,6 +131,12 @@ export default function ServersPage() {
   }, [parseUrls]);
 
   useEffect(() => {
+    void pingAll();
+    // Run initial live health check once on mount (do not re-ping on every keystroke in textarea)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!autoPing) return;
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -154,7 +171,7 @@ export default function ServersPage() {
     );
   };
 
-  const envSnippet = `NEXT_PUBLIC_API_SERVERS=${parseUrls().join(',')}\nNEXT_PUBLIC_SITE_ID=khandani-foods-bd`;
+  const envSnippet = `NEXT_PUBLIC_API_SERVERS=${parseUrls().join(',')}\nNEXT_PUBLIC_SITE_ID=khandani-food-bd`;
 
   const copyEnv = async () => {
     try {
