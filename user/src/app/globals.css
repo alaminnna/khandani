@@ -158,6 +158,34 @@
   }
 }
 
+@keyframes kf-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-top-marquee {
+  display: flex;
+  width: max-content;
+  animation: kf-marquee 22s linear infinite;
+  will-change: transform;
+}
+
+.marquee-wrapper:hover .animate-top-marquee,
+.marquee-wrapper:active .animate-top-marquee {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-top-marquee {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 .animate-fade-up {
   animation: kf-fade-up 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

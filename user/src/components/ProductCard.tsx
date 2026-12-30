@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { ShoppingBag, Zap } from 'lucide-react';
+import { ArrowRight, ShoppingBag } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Product } from '@/lib/types';
 import { assetUrl, formatBdt } from '@/lib/utils';
@@ -77,8 +77,8 @@ export function ProductCard({ product }: { product: Product }) {
             prefetch
             className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-xl bg-[#0B2E1F] px-2 py-2 text-[11px] sm:text-xs font-bn font-semibold text-[#FBF6EC] whitespace-nowrap hover:bg-[#143d2c] active:scale-[0.98] transition-colors"
           >
-            <Zap className="h-3 w-3 shrink-0 text-[#E3B341]" />
             <span>{isEn ? 'Order Now' : 'অর্ডার করুন'}</span>
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#E3B341]" />
           </Link>
           <button
             type="button"

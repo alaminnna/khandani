@@ -60,11 +60,25 @@ export function SiteHeader({
     >
       {settings.promo_bar.enabled && (
         <div
-          className="px-3 py-1.5 text-center text-[11px] sm:text-xs font-bn font-medium leading-snug text-gold-50"
+          className="marquee-wrapper flex h-8 items-center overflow-hidden text-[11px] sm:text-xs font-bn font-medium text-gold-50"
           style={{ backgroundColor: settings.promo_bar.bg_color || '#0B2E1F' }}
         >
-          <Link href={settings.promo_bar.link || '/products'} className="hover:underline">
-            {lang === 'en' ? settings.promo_bar.text_en : settings.promo_bar.text_bn}
+          <Link
+            href={settings.promo_bar.link || '/products'}
+            className="animate-top-marquee items-center whitespace-nowrap hover:underline"
+          >
+            {[0, 1, 2, 3].map((k) => (
+              <span key={k} className="inline-flex items-center gap-6 px-6">
+                <span>
+                  {lang === 'en'
+                    ? settings.promo_bar.text_en ||
+                      'Cash on delivery nationwide — delivery within 24 hours inside Dhaka!'
+                    : settings.promo_bar.text_bn ||
+                      'সারা দেশে ক্যাশ অন ডেলিভারি — ঢাকার ভিতরে ২৪ ঘণ্টায় ডেলিভারি!'}
+                </span>
+                <span aria-hidden="true" className="text-[#E3B341]">•</span>
+              </span>
+            ))}
           </Link>
         </div>
       )}
