@@ -132,6 +132,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       className={`${hindSiliguri.variable} ${balooDa2.variable} ${spaceMono.variable}`}
     >
       <head>
+        <link
+          rel="preload"
+          as="image"
+          href="/images/hero-1.webp"
+          type="image/webp"
+          fetchPriority="high"
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var r=localStorage.getItem('kf_user_theme_v1');var t=r?JSON.parse(r).state&&JSON.parse(r).state.theme:null;if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}if(t==='dark')document.documentElement.classList.add('dark');}catch(e){}})();`,
