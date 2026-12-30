@@ -27,9 +27,76 @@ pub struct ApiErrorInner {
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
+    let raw: Value = if let Some(pool) = state.pool.as_ref() {
+        sqlx::query_as::<_, (String,)>(
+            "SELECT CAST(value_json AS CHAR) FROM settings WHERE `key` = 'integrations_secrets' LIMIT 1",
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|(s,)| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
+
+    let meta_pixel_id = raw
+        .pointer("/analytics/meta_pixel_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let meta_pixel_enabled = raw
+        .pointer("/analytics/meta_pixel_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && !meta_pixel_id.is_empty();
+
+    let ga4_id = raw
+        .pointer("/analytics/ga4_measurement_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("G-CY0C2YLGVD")
+        .to_string();
+    let ga4_enabled = raw
+        .pointer("/analytics/ga4_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let gtm_id = raw
+        .pointer("/analytics/gtm_container_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("GTM-KMHWLN56")
+        .to_string();
+    let gtm_enabled = raw
+        .pointer("/analytics/gtm_enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let gsc_verification = raw
+        .pointer("/analytics/gsc_verification")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let site_name = raw
+        .pointer("/store/site_name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Khandani Food")
+        .to_string();
+    let site_name_bn = raw
+        .pointer("/store/site_name_bn")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("খানদানী ফুড")
+        .to_string();
+
     Json(json!({
-        "site_name": "Khandani Foods",
-        "site_name_bn": "খানদানী ফুডস",
+        "site_name": site_name,
+        "site_name_bn": site_name_bn,
         "site_id": state.config.site_id,
         "logo": "/images/khandani-logo.png",
         "favicon": "/images/khandani-logo.png",
@@ -43,17 +110,17 @@ pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
         "delivery_charge_outside_dhaka_bdt": 125,
         "free_delivery_threshold_bdt": 3000,
         "free_delivery_max_weight_kg": 5,
-        "delivery_eta_text": "ঢাকায় ২৪ ঘণ্টা, ঢাকার বাইরে ৪৮–৭২ ঘণ্টা",
+        "delivery_eta_text": "ঢাকার ভিতরে ২৪ ঘণ্টা, ঢাকার পাশের এলাকায় ২৪–৪৮ ঘণ্টা, বাইরে ৪৮–৭২ ঘণ্টা",
         "call_button_enabled": true,
         "hero_autoplay_sec": 5,
         "maintenance_mode": false,
-        "ga4_enabled": true,
-        "ga4_measurement_id": "G-CY0C2YLGVD",
-        "gtm_enabled": true,
-        "google_tag_manager_id": "GTM-KMHWLN56",
-        "meta_pixel_enabled": false,
-        "meta_pixel_id": "",
-        "gsc_verification": "",
+        "ga4_enabled": ga4_enabled,
+        "ga4_measurement_id": ga4_id,
+        "gtm_enabled": gtm_enabled,
+        "google_tag_manager_id": gtm_id,
+        "meta_pixel_enabled": meta_pixel_enabled,
+        "meta_pixel_id": meta_pixel_id,
+        "gsc_verification": gsc_verification,
         "promo_bar": {
             "enabled": true,
             "text_bn": "সারা দেশে ক্যাশ অন ডেলিভারি — ঢাকার ভিতরে ২৪ ঘণ্টায় ডেলিভারি!",
@@ -61,8 +128,8 @@ pub async fn get_settings(State(state): State<AppState>) -> Json<Value> {
             "link": "/products",
             "bg_color": "#0B2E1F"
         },
-        "seo_title_bn": "খানদানী ফুডস — খাঁটি ঘানি ভাঙা সরিষার তেল",
-        "seo_title_en": "Khandani Foods — Pure Cold-Pressed Mustard Oil",
+        "seo_title_bn": "খানদানী ফুড — খাঁটি ঘানি ভাঙা সরিষার তেল",
+        "seo_title_en": "Khandani Food — Pure Cold-Pressed Mustard Oil",
         "seo_description_bn": "ঐতিহ্যবাহী কাঠের ঘানিতে ভাঙা খাঁটি সরিষার তেল (1L/2L/5L) — আসল ঝাঁজ ও ঘ্রাণ, সারা দেশে ক্যাশ অন ডেলিভারি।",
         "seo_description_en": "Pure cold-pressed mustard oil (1L/2L/5L) delivered nationwide in Bangladesh with Cash on Delivery.",
         "canonical_domain": "https://khandanifood.bd"

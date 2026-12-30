@@ -1574,17 +1574,36 @@ fn build_masked_integrations(raw: &Value) -> Value {
     let sf_bal = raw.pointer("/courier/steadfast_balance_bdt").and_then(Value::as_f64).unwrap_or(0.0);
     let sf_enabled = raw.pointer("/courier/steadfast_enabled").and_then(Value::as_bool).unwrap_or(!sf_key.is_empty());
 
+    let px_id = raw.pointer("/analytics/meta_pixel_id").and_then(Value::as_str).unwrap_or("").trim();
+    let px_meta = if !px_id.is_empty() {
+        json!({ "status": "connected", "last_tested_at": null, "last_message": "Pixel ID configured" })
+    } else {
+        empty_meta.clone()
+    };
+    let ga4_val = raw.pointer("/analytics/ga4_measurement_id").and_then(Value::as_str).unwrap_or("").trim();
+    let ga4_meta = if !ga4_val.is_empty() {
+        json!({ "status": "connected", "last_tested_at": null, "last_message": "GA4 ID configured" })
+    } else {
+        empty_meta.clone()
+    };
+    let gtm_val = raw.pointer("/analytics/gtm_container_id").and_then(Value::as_str).unwrap_or("").trim();
+    let gtm_meta = if !gtm_val.is_empty() {
+        json!({ "status": "connected", "last_tested_at": null, "last_message": "GTM ID configured" })
+    } else {
+        empty_meta.clone()
+    };
+
     json!({
         "analytics": {
             "ga4_enabled": raw.pointer("/analytics/ga4_enabled").and_then(Value::as_bool).unwrap_or(false),
-            "ga4_measurement_id": raw.pointer("/analytics/ga4_measurement_id").and_then(Value::as_str).unwrap_or(""),
-            "ga4_meta": empty_meta,
+            "ga4_measurement_id": ga4_val,
+            "ga4_meta": ga4_meta,
             "gtm_enabled": raw.pointer("/analytics/gtm_enabled").and_then(Value::as_bool).unwrap_or(false),
-            "gtm_container_id": raw.pointer("/analytics/gtm_container_id").and_then(Value::as_str).unwrap_or(""),
-            "gtm_meta": empty_meta,
+            "gtm_container_id": gtm_val,
+            "gtm_meta": gtm_meta,
             "meta_pixel_enabled": raw.pointer("/analytics/meta_pixel_enabled").and_then(Value::as_bool).unwrap_or(false),
-            "meta_pixel_id": raw.pointer("/analytics/meta_pixel_id").and_then(Value::as_str).unwrap_or(""),
-            "meta_pixel_meta": empty_meta,
+            "meta_pixel_id": px_id,
+            "meta_pixel_meta": px_meta,
             "meta_capi_enabled": false, "meta_capi_token_masked": "", "meta_capi_test_code": "", "meta_capi_meta": empty_meta,
             "tiktok_pixel_enabled": false, "tiktok_pixel_id": "", "tiktok_pixel_meta": empty_meta,
             "gsc_verification": "", "clarity_id": "", "hotjar_id": "", "cookie_consent_enabled": false,
