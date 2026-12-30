@@ -86,6 +86,7 @@ export default function OrdersPage() {
         search: debouncedSearch || undefined,
         courier: courierFilter,
       }),
+    placeholderData: (prev) => prev,
   });
 
   const orders = data?.items ?? [];
@@ -248,9 +249,21 @@ export default function OrdersPage() {
       {/* Phone Card View (zero horizontal table overflow on mobile) */}
       <div className="space-y-3 md:hidden">
         {isLoading ? (
-          <Card className="p-8 text-center text-sm text-muted-foreground">
-            Loading orders...
-          </Card>
+          Array.from({ length: 4 }).map((_, i) => (
+            <Card key={`mob-skel-${i}`} className="p-4 space-y-2.5">
+              <div className="flex justify-between">
+                <div className="adm-shimmer h-4 w-28 rounded" />
+                <div className="adm-shimmer h-5 w-16 rounded-full" />
+              </div>
+              <div className="flex justify-between items-end">
+                <div className="space-y-1.5">
+                  <div className="adm-shimmer h-4 w-32 rounded" />
+                  <div className="adm-shimmer h-3 w-24 rounded" />
+                </div>
+                <div className="adm-shimmer h-5 w-16 rounded" />
+              </div>
+            </Card>
+          ))
         ) : orders.length === 0 ? (
           <Card className="p-8 text-center text-sm text-muted-foreground">
             No matching orders found.
@@ -336,11 +349,21 @@ export default function OrdersPage() {
             </thead>
             <tbody className="divide-y divide-border">
               {isLoading ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
-                    Loading orders...
-                  </td>
-                </tr>
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={`skel-${i}`}>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-4 w-4 rounded" /></td>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-4 w-24 rounded" /></td>
+                    <td className="px-4 py-3 space-y-1.5">
+                      <div className="adm-shimmer h-4 w-28 rounded" />
+                      <div className="adm-shimmer h-3 w-24 rounded" />
+                    </td>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-3.5 w-20 rounded" /></td>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-5 w-20 rounded-full" /></td>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-3.5 w-16 rounded" /></td>
+                    <td className="px-4 py-3 text-right"><div className="adm-shimmer ml-auto h-4 w-14 rounded" /></td>
+                    <td className="px-4 py-3"><div className="adm-shimmer h-3.5 w-20 rounded" /></td>
+                  </tr>
+                ))
               ) : orders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
@@ -366,9 +389,15 @@ export default function OrdersPage() {
                       <input
                         type="checkbox"
                         disabled={o.status !== 'pending'}
+                        title={
+                          o.status !== 'pending'
+                            ? 'Only pending orders can be selected for bulk confirm'
+                            : `Select order ${o.order_number}`
+                        }
                         checked={selectedIds.includes(o.id)}
                         onChange={() => toggleSelectOne(o.id)}
                         aria-label={`Select order ${o.order_number}`}
+                        className="disabled:opacity-40 disabled:cursor-not-allowed"
                       />
                     </td>
                     <td className="px-4 py-3">

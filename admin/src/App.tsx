@@ -34,10 +34,34 @@ const queryClient = new QueryClient({
   },
 });
 
+function PageSkeleton() {
+  return (
+    <div className="space-y-5">
+      <div className="flex items-end justify-between gap-4">
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-44" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </div>
+        <Skeleton className="h-9 w-28 rounded-lg" />
+      </div>
+      <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 rounded-2xl" />
+        ))}
+      </div>
+      <Skeleton className="h-72 w-full rounded-2xl" />
+    </div>
+  );
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token);
   if (!token) return <Navigate to="/login" replace />;
-  return <AdminLayout>{children}</AdminLayout>;
+  return (
+    <AdminLayout>
+      <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+    </AdminLayout>
+  );
 }
 
 function OwnerRoute({ children }: { children: React.ReactNode }) {
@@ -56,15 +80,10 @@ function OwnerRoute({ children }: { children: React.ReactNode }) {
       </AdminLayout>
     );
   }
-  return <AdminLayout>{children}</AdminLayout>;
-}
-
-function Loader() {
   return (
-    <div className="space-y-4 p-6">
-      <Skeleton className="h-8 w-48" />
-      <Skeleton className="h-64 w-full rounded-2xl" />
-    </div>
+    <AdminLayout>
+      <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+    </AdminLayout>
   );
 }
 
@@ -73,9 +92,15 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <ErrorBoundary>
-          <Suspense fallback={<Loader />}>
           <Routes>
-            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/login"
+              element={
+                <Suspense fallback={<div className="min-h-screen bg-background" />}>
+                  <LoginPage />
+                </Suspense>
+              }
+            />
             <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
             <Route path="/orders" element={<ProtectedRoute><OrdersPage /></ProtectedRoute>} />
             <Route path="/orders/:id" element={<ProtectedRoute><OrderDetailPage /></ProtectedRoute>} />
@@ -100,7 +125,6 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </Suspense>
         </ErrorBoundary>
         <Toaster position="top-right" richColors />
       </BrowserRouter>

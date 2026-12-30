@@ -148,12 +148,14 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
+    placeholderData: (prev) => prev,
   });
 
   const { data: inventory } = useQuery({
     queryKey: ['sidebar-inventory'],
     queryFn: adminApi.getInventory,
     staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   const pendingCount = counts?.pending ?? 0;
@@ -260,7 +262,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                       {isActive && !isRail && (
                         <span
                           aria-hidden="true"
-                          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#D9A441]"
+                          className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-[#D9A441]"
                         />
                       )}
                       <Icon className="h-4 w-4 shrink-0" />
@@ -358,7 +360,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2 lg:hidden min-w-0">
               <img
                 src={assetUrl('images/khandani-logo.png')}
-                alt="Khandani Foods"
+                alt="Khandani Food"
                 width={32}
                 height={32}
                 className="h-8 w-8 rounded-full border border-border bg-white object-contain p-0.5 shrink-0"

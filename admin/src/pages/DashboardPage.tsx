@@ -39,6 +39,7 @@ export default function DashboardPage() {
     queryKey: ['dashboard'],
     queryFn: adminApi.getDashboard,
     staleTime: 60_000,
+    placeholderData: (prev) => prev,
   });
 
   // Hydrate sidebar order-counts directly from the aggregate dashboard packet (0 extra request)
