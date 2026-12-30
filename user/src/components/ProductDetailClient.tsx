@@ -464,11 +464,12 @@ export function ProductDetailClient({
               prefetch
               className="inline-flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#0B2E1F] font-bn text-base font-semibold text-[#FBF6EC] shadow-sm hover:bg-[#143d2c] active:scale-[0.98] transition-colors whitespace-nowrap px-3"
             >
-              <span>{isEn ? 'Order Now' : 'অর্ডার করুন'}</span>
+              <span>
+                {isEn
+                  ? `Order Now — ${formatBdt((variant?.price_bdt ?? 0) * qty)}`
+                  : `অর্ডার করুন — ${formatBdt((variant?.price_bdt ?? 0) * qty)}`}
+              </span>
               <ArrowRight className="h-5 w-5 text-[#E3B341] shrink-0" />
-              {isEn
-                ? `Order Now — ${formatBdt((variant?.price_bdt ?? 0) * qty)}`
-                : `অর্ডার করুন — ${formatBdt((variant?.price_bdt ?? 0) * qty)}`}
             </Link>
             <button
               type="button"
@@ -561,7 +562,6 @@ export function ProductDetailClient({
           >
             <span>{isEn ? 'Order Now' : 'অর্ডার করুন'}</span>
             <ArrowRight className="h-4 w-4 shrink-0 text-[#E3B341]" />
-            {isEn ? 'Order Now' : 'অর্ডার করুন'}
           </Link>
         </div>
       </div>
