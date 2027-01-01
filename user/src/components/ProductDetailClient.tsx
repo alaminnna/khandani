@@ -584,7 +584,7 @@ export function ProductDetailClient({
                   return (
                     <tr
                       key={v.id}
-                      onClick={() => setVariantId(v.id)}
+                      onClick={() => handleSelectVariant(v.id, v.image)}
                       className={cn(
                         'cursor-pointer border-b border-border/60 last:border-0 transition-colors hover:bg-muted/60',
                         isSelected && 'bg-[#FBF6EC] dark:bg-[#102C1F]'

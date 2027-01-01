@@ -195,8 +195,10 @@ export default function ProductWizardPage() {
   // Photo upload & picker state
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadLabel, setUploadLabel] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<'gallery' | number>('gallery');
   const [pickerSearch, setPickerSearch] = useState('');
   const [proxyFallback, setProxyFallback] = useState<Record<string, boolean>>({});
 
@@ -327,30 +329,67 @@ export default function ProductWizardPage() {
     }
     if (targetStep === 3) {
       if (draft.variants.length === 0) {
-        errs.variants = isEn ? 'Add at least one variant' : 'কমপক্ষে একটি প্যাক/ভ্যারিয়েন্ট যোগ করুন';
+        errs.variants = isEn ? 'Add at least one pack/variant' : 'কমপক্ষে একটি প্যাক/ভ্যারিয়েন্ট যোগ করুন';
       }
+      const seenSkus = new Map<string, number>();
       draft.variants.forEach((v, idx) => {
         if (!v.size.trim()) {
-          errs[`variant_${idx}_size`] = isEn ? 'Size label required' : 'সাইজ লিখুন';
+          errs[`variant_${idx}_size`] = isEn ? 'Pack name / size is required' : 'প্যাক নাম / সাইজ লিখুন';
         }
         const price = Number(v.price_bdt);
         if (!v.price_bdt.trim() || Number.isNaN(price) || price <= 0) {
-          errs[`variant_${idx}_price`] = isEn ? 'Enter valid price' : 'সঠিক দাম লিখুন';
+          errs[`variant_${idx}_price`] = isEn ? 'Enter a valid sale price (> 0)' : 'সঠিক বিক্রয় মূল্য লিখুন (০-এর বেশি)';
+        }
+        if (v.compare_at_bdt.trim()) {
+          const cmp = Number(v.compare_at_bdt);
+          if (Number.isNaN(cmp) || cmp < 0) {
+            errs[`variant_${idx}_compare`] = isEn ? 'Regular price must be numeric' : 'রেগুলার দাম সংখ্যায় লিখুন';
+          }
         }
         const stock = Number(v.stock);
         if (v.stock.trim() === '' || Number.isNaN(stock) || stock < 0) {
-          errs[`variant_${idx}_stock`] = isEn ? 'Enter valid stock (0+)' : 'সঠিক স্টক লিখুন (০+)';
+          errs[`variant_${idx}_stock`] = isEn ? 'Enter valid stock (0 or more)' : 'সঠিক স্টক লিখুন (০ বা বেশি)';
+        }
+        if (v.weight_kg.trim()) {
+          const w = Number(v.weight_kg);
+          if (Number.isNaN(w) || w <= 0) {
+            errs[`variant_${idx}_weight`] = isEn ? 'Weight must be > 0 kg' : 'ওজন ০ কেজির বেশি হতে হবে';
+          }
+        }
+        const cleanSku = v.sku.trim().toLowerCase();
+        if (cleanSku) {
+          if (seenSkus.has(cleanSku)) {
+            errs[`variant_${idx}_sku`] = isEn
+              ? `Duplicate SKU (already used in Pack ${seenSkus.get(cleanSku)! + 1})`
+              : `ডুপ্লিকেট SKU (প্যাক ${seenSkus.get(cleanSku)! + 1}-এ ব্যবহৃত)`;
+          } else {
+            seenSkus.set(cleanSku, idx);
+          }
         }
       });
     }
     return { ok: Object.keys(errs).length === 0, errs };
   };
 
+  const scrollToFirstError = (errs: Record<string, string>) => {
+    const firstKey = Object.keys(errs)[0];
+    if (!firstKey) return;
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-error-field="${firstKey}"]`);
+      if (el instanceof HTMLElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+      }
+    }, 50);
+  };
+
   const handleNext = () => {
     const { ok, errs } = validateStep(step);
     if (!ok) {
       setErrors(errs);
-      toast.error(isEn ? 'Please fix the highlighted field(s)' : 'চিহ্নিত ঘরগুলো ঠিক করুন');
+      const firstMsg = Object.values(errs)[0];
+      toast.error(firstMsg || (isEn ? 'Please fix the highlighted field(s)' : 'চিহ্নিত ঘরগুলো ঠিক করুন'));
+      scrollToFirstError(errs);
       return;
     }
     setErrors({});
@@ -363,10 +402,15 @@ export default function ProductWizardPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const uploadFile = async (file: File) => {
+  const uploadOneFile = async (
+    file: File,
+    target: 'gallery' | number = 'gallery',
+    idxLabel?: string
+  ) => {
     lastFileRef.current = file;
     setUploadError('');
     setUploading(true);
+    setUploadLabel(idxLabel ? `${idxLabel}: ${file.name}` : file.name);
     setUploadProgress(20);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -394,16 +438,49 @@ export default function ProductWizardPage() {
       });
       setUploadProgress(100);
       if (res.url) {
-        update({ images: Array.from(new Set([res.url, ...draft.images])) });
+        if (typeof target === 'number') {
+          updateVariant(target, { image: res.url });
+          // Ensure pack image also appears in gallery
+          setDraft((cur) => ({
+            ...cur,
+            images: cur.images.includes(res.url) ? cur.images : [...cur.images, res.url],
+          }));
+        } else {
+          setDraft((cur) => ({
+            ...cur,
+            images: cur.images.includes(res.url) ? cur.images : [...cur.images, res.url],
+          }));
+          setDirty(true);
+        }
         await qc.invalidateQueries({ queryKey: ['admin-media'] });
-        toast.success(isEn ? 'Photo uploaded!' : 'ছবি আপলোড হয়েছে!');
       }
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : isEn ? 'Upload failed' : 'আপলোড ব্যর্থ';
       setUploadError(msg);
-      toast.error(msg);
+      toast.error(`${file.name}: ${msg}`);
+      return false;
     } finally {
       setUploading(false);
+      setUploadLabel('');
+    }
+  };
+
+  const uploadFiles = async (files: FileList | File[], target: 'gallery' | number = 'gallery') => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    let okCount = 0;
+    for (let i = 0; i < list.length; i++) {
+      const label = list.length > 1 ? `${i + 1}/${list.length}` : undefined;
+      const ok = await uploadOneFile(list[i], target, label);
+      if (ok) okCount++;
+    }
+    if (okCount > 0) {
+      toast.success(
+        isEn
+          ? `${okCount} photo${okCount > 1 ? 's' : ''} uploaded!`
+          : `${okCount}টি ছবি আপলোড হয়েছে!`
+      );
     }
   };
 
@@ -534,10 +611,6 @@ export default function ProductWizardPage() {
     );
   }, [media, pickerSearch]);
 
-  const step1Valid = validateStep(1).ok;
-  const step3Valid = validateStep(3).ok;
-  const canGoNext = step === 1 ? step1Valid : step === 3 ? step3Valid : true;
-
   const prices = draft.variants.map((v) => Number(v.price_bdt) || 0).filter((n) => n > 0);
   const minP = prices.length ? Math.min(...prices) : 0;
   const maxP = prices.length ? Math.max(...prices) : 0;
@@ -615,7 +688,7 @@ export default function ProductWizardPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl pb-32 space-y-5 overflow-x-hidden">
+    <div className="mx-auto max-w-2xl pb-48 lg:pb-28 space-y-5 overflow-x-hidden">
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -921,7 +994,7 @@ export default function ProductWizardPage() {
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void uploadFile(f);
+                  if (f) void uploadFiles([f], 'gallery');
                   e.target.value = '';
                 }}
               />
@@ -929,10 +1002,10 @@ export default function ProductWizardPage() {
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadFile(f);
+                  if (e.target.files?.length) void uploadFiles(e.target.files, 'gallery');
                   e.target.value = '';
                 }}
               />
@@ -942,17 +1015,24 @@ export default function ProductWizardPage() {
               type="button"
               variant="outline"
               className="min-h-[48px] w-full text-base"
-              onClick={() => setPickerOpen(true)}
+              onClick={() => {
+                setPickerTarget('gallery');
+                setPickerOpen(true);
+              }}
             >
               <ImagePlus className="h-4 w-4" />
-              {isEn ? 'Choose from Media Library' : 'মিডিয়া লাইব্রেরি থেকে বাছুন'}
+              {isEn ? 'Choose Multiple from Media Library' : 'মিডিয়া লাইব্রেরি থেকে একাধিক ছবি বাছুন'}
             </Button>
 
             {uploading && (
               <div className="space-y-1.5 rounded-xl border border-border bg-muted/40 p-3">
                 <div className="flex items-center gap-2 text-xs font-semibold">
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                  <span>{isEn ? `Uploading... ${uploadProgress}%` : `আপলোড হচ্ছে... ${uploadProgress}%`}</span>
+                  <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
+                  <span className="truncate">
+                    {isEn
+                      ? `Uploading ${uploadLabel || ''}... ${uploadProgress}%`
+                      : `আপলোড হচ্ছে ${uploadLabel || ''}... ${uploadProgress}%`}
+                  </span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                   <div className="h-full bg-primary transition-all" style={{ width: `${uploadProgress}%` }} />
@@ -962,13 +1042,13 @@ export default function ProductWizardPage() {
 
             {uploadError && (
               <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
-                <span>{uploadError}</span>
+                <span className="truncate">{uploadError}</span>
                 {lastFileRef.current && (
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => lastFileRef.current && void uploadFile(lastFileRef.current)}
+                    onClick={() => lastFileRef.current && void uploadFiles([lastFileRef.current], 'gallery')}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     {isEn ? 'Retry' : 'আবার চেষ্টা'}
@@ -980,6 +1060,16 @@ export default function ProductWizardPage() {
             {/* Main image large preview */}
             {draft.images.length > 0 ? (
               <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="font-semibold">
+                    {isEn
+                      ? `${draft.images.length} photo(s) in gallery`
+                      : `গ্যালারিতে ${draft.images.length}টি ছবি`}
+                  </span>
+                  <span>
+                    {isEn ? 'First photo is main' : 'প্রথম ছবিটি প্রধান'}
+                  </span>
+                </div>
                 <div className="relative aspect-square w-full overflow-hidden rounded-2xl border border-border bg-muted">
                   <img
                     src={
@@ -998,10 +1088,16 @@ export default function ProductWizardPage() {
                   </Badge>
                 </div>
 
-                {/* Gallery strip with reorder & remove */}
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                {/* Gallery strip with Set Main, reorder & remove */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {draft.images.map((url, idx) => (
-                    <div key={`${url}-${idx}`} className="rounded-xl border border-border bg-card p-1.5 space-y-1.5">
+                    <div
+                      key={`${url}-${idx}`}
+                      className={cn(
+                        'rounded-xl border bg-card p-1.5 space-y-1.5',
+                        idx === 0 ? 'border-primary ring-1 ring-primary' : 'border-border'
+                      )}
+                    >
                       <div className="relative aspect-square overflow-hidden rounded-lg bg-muted">
                         <img
                           src={proxyFallback[url] ? mediaProxyUrl(url) : assetUrl(url)}
@@ -1009,7 +1105,26 @@ export default function ProductWizardPage() {
                           className="h-full w-full object-cover"
                           onError={() => setProxyFallback((p) => ({ ...p, [url]: true }))}
                         />
+                        {idx === 0 && (
+                          <span className="absolute left-1 top-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {isEn ? 'Main' : 'প্রধান'}
+                          </span>
+                        )}
                       </div>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...draft.images];
+                            const [picked] = next.splice(idx, 1);
+                            next.unshift(picked);
+                            update({ images: next });
+                          }}
+                          className="w-full min-h-[32px] rounded-md border border-border bg-muted/50 text-[11px] font-semibold hover:bg-muted"
+                        >
+                          {isEn ? 'Set Main' : 'প্রধান করুন'}
+                        </button>
+                      )}
                       <div className="flex items-center justify-between gap-1">
                         <button
                           type="button"
@@ -1067,12 +1182,21 @@ export default function ProductWizardPage() {
         {/* STEP 3: Price & Variants (Cards, NOT table) */}
         {step === 3 && (
           <div className="space-y-4">
-            {draft.variants.map((v, idx) => (
+            {draft.variants.map((v, idx) => {
+              const saleNum = Number(v.price_bdt);
+              const cmpNum = Number(v.compare_at_bdt);
+              const showCompareWarn =
+                v.compare_at_bdt.trim() !== '' &&
+                v.price_bdt.trim() !== '' &&
+                !Number.isNaN(cmpNum) &&
+                !Number.isNaN(saleNum) &&
+                cmpNum <= saleNum;
+              return (
               <Card key={v.id} className="p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-sm">
-                      {isEn ? `Variant ${idx + 1}` : `প্যাক ${idx + 1}`}
+                      {isEn ? `Pack ${idx + 1}` : `প্যাক ${idx + 1}`}
                     </span>
                     {idx === 0 && (
                       <Badge variant="success">{isEn ? 'Default' : 'ডিফল্ট'}</Badge>
@@ -1129,23 +1253,91 @@ export default function ProductWizardPage() {
                   </div>
                 </div>
 
+                {/* Optional Pack Image */}
+                <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-2.5">
+                  <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted flex items-center justify-center">
+                    {v.image ? (
+                      <img
+                        src={proxyFallback[v.image] ? mediaProxyUrl(v.image) : assetUrl(v.image)}
+                        alt={v.size || `Pack ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                        onError={() =>
+                          setProxyFallback((p) => ({ ...p, [v.image!]: true }))
+                        }
+                      />
+                    ) : (
+                      <ImagePlus className="h-5 w-5 text-muted-foreground" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="text-xs font-semibold truncate">
+                      {isEn ? 'Pack Photo (optional)' : 'প্যাকের ছবি (ঐচ্ছিক)'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPickerTarget(idx);
+                          setPickerOpen(true);
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-[11px] font-semibold hover:bg-muted"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {isEn ? 'Library' : 'লাইব্রেরি'}
+                      </button>
+                      <label className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-[11px] font-semibold hover:bg-muted">
+                        <Upload className="h-3.5 w-3.5" />
+                        {isEn ? 'Upload' : 'আপলোড'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadFiles([f], idx);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {v.image && (
+                        <button
+                          type="button"
+                          onClick={() => updateVariant(idx, { image: undefined })}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <Label>{isEn ? 'Size / Pack Label *' : 'সাইজ / প্যাক নাম *'}</Label>
                   <Input
+                    data-error-field={`variant_${idx}_size`}
                     value={v.size}
                     onChange={(e) => updateVariant(idx, { size: e.target.value })}
                     placeholder="e.g. 500ml, 1L, 1kg"
-                    className="min-h-[48px] text-base"
+                    className={cn(
+                      'min-h-[48px] text-base',
+                      errors[`variant_${idx}_size`] && 'border-rose-500 ring-1 ring-rose-500'
+                    )}
                   />
-                  {errors[`variant_${idx}_size`] && (
-                    <p className="text-xs text-rose-600">{errors[`variant_${idx}_size`]}</p>
+                  {errors[`variant_${idx}_size`] ? (
+                    <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_size`]}</p>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      {isEn ? 'Required — shown on product & cart' : 'আবশ্যক — পণ্য ও কার্টে দেখাবে'}
+                    </p>
                   )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label>{isEn ? 'Price (৳) *' : 'বিক্রয় মূল্য (৳) *'}</Label>
+                    <Label>{isEn ? 'Sale Price (৳) *' : 'বিক্রয় মূল্য (৳) *'}</Label>
                     <Input
+                      data-error-field={`variant_${idx}_price`}
                       type="text"
                       inputMode="numeric"
                       value={v.price_bdt}
@@ -1153,15 +1345,19 @@ export default function ProductWizardPage() {
                         updateVariant(idx, { price_bdt: e.target.value.replace(/[^\d.]/g, '') })
                       }
                       placeholder="300"
-                      className="min-h-[48px] text-base font-semibold tabular-nums"
+                      className={cn(
+                        'min-h-[48px] text-base font-semibold tabular-nums',
+                        errors[`variant_${idx}_price`] && 'border-rose-500 ring-1 ring-rose-500'
+                      )}
                     />
                     {errors[`variant_${idx}_price`] && (
-                      <p className="text-xs text-rose-600">{errors[`variant_${idx}_price`]}</p>
+                      <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_price`]}</p>
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label>{isEn ? 'Compare Price (৳)' : 'রেগুলার দাম (৳)'}</Label>
+                    <Label>{isEn ? 'Regular Price (৳)' : 'রেগুলার দাম (৳)'}</Label>
                     <Input
+                      data-error-field={`variant_${idx}_compare`}
                       type="text"
                       inputMode="numeric"
                       value={v.compare_at_bdt}
@@ -1171,12 +1367,23 @@ export default function ProductWizardPage() {
                         })
                       }
                       placeholder="340"
-                      className="min-h-[48px] text-base tabular-nums"
+                      className={cn(
+                        'min-h-[48px] text-base tabular-nums',
+                        errors[`variant_${idx}_compare`] && 'border-rose-500 ring-1 ring-rose-500'
+                      )}
                     />
+                    {errors[`variant_${idx}_compare`] ? (
+                      <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_compare`]}</p>
+                    ) : showCompareWarn ? (
+                      <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                        {isEn ? 'Usually higher than sale price' : 'সাধারণত বিক্রয় মূল্যের বেশি হয়'}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-1.5">
                     <Label>{isEn ? 'Stock *' : 'স্টক *'}</Label>
                     <Input
+                      data-error-field={`variant_${idx}_stock`}
                       type="text"
                       inputMode="numeric"
                       value={v.stock}
@@ -1184,15 +1391,19 @@ export default function ProductWizardPage() {
                         updateVariant(idx, { stock: e.target.value.replace(/[^\d]/g, '') })
                       }
                       placeholder="20"
-                      className="min-h-[48px] text-base tabular-nums"
+                      className={cn(
+                        'min-h-[48px] text-base tabular-nums',
+                        errors[`variant_${idx}_stock`] && 'border-rose-500 ring-1 ring-rose-500'
+                      )}
                     />
                     {errors[`variant_${idx}_stock`] && (
-                      <p className="text-xs text-rose-600">{errors[`variant_${idx}_stock`]}</p>
+                      <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_stock`]}</p>
                     )}
                   </div>
                   <div className="space-y-1.5">
                     <Label>{isEn ? 'Weight (kg)' : 'ওজন (কেজি)'}</Label>
                     <Input
+                      data-error-field={`variant_${idx}_weight`}
                       type="text"
                       inputMode="decimal"
                       value={v.weight_kg}
@@ -1200,22 +1411,40 @@ export default function ProductWizardPage() {
                         updateVariant(idx, { weight_kg: e.target.value.replace(/[^\d.]/g, '') })
                       }
                       placeholder="1.02"
-                      className="min-h-[48px] text-base tabular-nums"
+                      className={cn(
+                        'min-h-[48px] text-base tabular-nums',
+                        errors[`variant_${idx}_weight`] && 'border-rose-500 ring-1 ring-rose-500'
+                      )}
                     />
+                    {errors[`variant_${idx}_weight`] && (
+                      <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_weight`]}</p>
+                    )}
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <Label>{isEn ? 'SKU (auto if blank)' : 'SKU (ফাঁকা রাখলে অটো)'}</Label>
                   <Input
+                    data-error-field={`variant_${idx}_sku`}
                     value={v.sku}
                     onChange={(e) => updateVariant(idx, { sku: e.target.value })}
                     placeholder={autoSku(draft.name, v.size, idx)}
-                    className="min-h-[48px] text-base font-mono"
+                    className={cn(
+                      'min-h-[48px] text-base font-mono',
+                      errors[`variant_${idx}_sku`] && 'border-rose-500 ring-1 ring-rose-500'
+                    )}
                   />
+                  {errors[`variant_${idx}_sku`] ? (
+                    <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{errors[`variant_${idx}_sku`]}</p>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      {isEn ? 'Optional — must be unique per pack' : 'ঐচ্ছিক — প্রতিটি প্যাকের জন্য আলাদা হতে হবে'}
+                    </p>
+                  )}
                 </div>
               </Card>
-            ))}
+              );
+            })}
 
             <Button
               type="button"
@@ -1440,7 +1669,7 @@ export default function ProductWizardPage() {
 
       {/* Sticky Bottom Back / Next / Publish Bar */}
       <div
-        className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-card/95 backdrop-blur px-4 pt-3 lg:left-64"
+        className="fixed bottom-[64px] left-0 right-0 z-40 border-t border-border bg-card/95 backdrop-blur px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] lg:bottom-0 lg:left-64"
         style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
       >
         <div className="mx-auto flex max-w-2xl items-center gap-2.5">
@@ -1468,7 +1697,6 @@ export default function ProductWizardPage() {
           {step < 5 ? (
             <Button
               type="button"
-              disabled={!canGoNext}
               className="min-h-[48px] flex-1 text-base font-semibold"
               onClick={handleNext}
             >
@@ -1508,7 +1736,15 @@ export default function ProductWizardPage() {
       <Modal
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
-        title={isEn ? 'Choose from Media Library' : 'মিডিয়া লাইব্রেরি থেকে বাছুন'}
+        title={
+          typeof pickerTarget === 'number'
+            ? isEn
+              ? `Choose Photo for Pack ${pickerTarget + 1}`
+              : `প্যাক ${pickerTarget + 1}-এর ছবি বাছুন`
+            : isEn
+            ? 'Choose Photos from Media Library'
+            : 'মিডিয়া লাইব্রেরি থেকে ছবি বাছুন'
+        }
         wide
       >
         <div className="space-y-4">
@@ -1523,17 +1759,31 @@ export default function ProductWizardPage() {
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-[55vh] overflow-y-auto">
             {filteredMedia.map((m) => {
-              const selected = draft.images.includes(m.url);
+              const selected =
+                typeof pickerTarget === 'number'
+                  ? draft.variants[pickerTarget]?.image === m.url
+                  : draft.images.includes(m.url);
               return (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => {
-                    update({
-                      images: selected
-                        ? draft.images.filter((u) => u !== m.url)
-                        : [...draft.images, m.url],
-                    });
+                    if (typeof pickerTarget === 'number') {
+                      updateVariant(pickerTarget, { image: m.url });
+                      if (!draft.images.includes(m.url)) {
+                        setDraft((cur) => ({
+                          ...cur,
+                          images: [...cur.images, m.url],
+                        }));
+                      }
+                      setPickerOpen(false);
+                    } else {
+                      update({
+                        images: selected
+                          ? draft.images.filter((u) => u !== m.url)
+                          : [...draft.images, m.url],
+                      });
+                    }
                   }}
                   className={cn(
                     'relative aspect-square overflow-hidden rounded-xl border bg-muted transition-all',
