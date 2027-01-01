@@ -414,20 +414,34 @@ export default function OrderDetailPage() {
               {isEn ? 'Timeline' : 'অর্ডার টাইমলাইন'}
             </h2>
             <ol className="space-y-3 border-l border-border pl-4 text-sm">
-              <li className="relative">
-                <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary" />
-                <p className="font-medium">
-                  {isEn ? 'Order received' : 'অর্ডার গ্রহণ করা হয়েছে'}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {formatDateTime(order.created_at)}
-                </p>
-              </li>
-              {order.status !== 'pending' && (
+              {Array.isArray(order.timeline) && order.timeline.length > 0 ? (
+                order.timeline.map((ev, idx) => (
+                  <li key={`${ev.status}-${ev.timestamp}-${idx}`} className="relative">
+                    <span
+                      className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full ${
+                        idx === order.timeline.length - 1 ? 'bg-[#D9A441]' : 'bg-primary'
+                      }`}
+                    />
+                    <p className="font-medium">{ev.label || ev.status}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDateTime(ev.timestamp)}
+                      {(ev as { actor?: string }).actor
+                        ? ` · ${(ev as { actor?: string }).actor}`
+                        : ''}
+                    </p>
+                    {ev.note && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">{ev.note}</p>
+                    )}
+                  </li>
+                ))
+              ) : (
                 <li className="relative">
-                  <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-[#D9A441]" />
-                  <p className="font-medium capitalize">
-                    {isEn ? `Current status: ${order.status}` : `বর্তমান অবস্থা: ${order.status}`}
+                  <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-primary" />
+                  <p className="font-medium">
+                    {isEn ? 'Order received' : 'অর্ডার গ্রহণ করা হয়েছে'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatDateTime(order.created_at)}
                   </p>
                 </li>
               )}

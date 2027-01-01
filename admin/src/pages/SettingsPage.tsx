@@ -577,7 +577,13 @@ export default function SettingsPage() {
 
           <IntegrationCard
             title="bKash PGW"
-            description={form.payments.bkash_pgw_sandbox ? 'Sandbox mode active' : 'Live mode'}
+            description={
+              !form.payments.bkash_pgw_enabled || !form.payments.bkash_app_key_masked
+                ? 'Not configured — add merchant keys to enable'
+                : form.payments.bkash_pgw_sandbox
+                ? 'Sandbox mode active'
+                : 'Live mode'
+            }
             enabled={form.payments.bkash_pgw_enabled}
             onToggle={(v) => { setForm({ ...form, payments: { ...form.payments, bkash_pgw_enabled: v } }); setDirty(true); }}
             meta={form.payments.bkash_meta}
@@ -616,7 +622,13 @@ export default function SettingsPage() {
 
           <IntegrationCard
             title="SSLCommerz"
-            description={form.payments.sslcommerz_sandbox ? 'Sandbox mode active' : 'Live mode'}
+            description={
+              !form.payments.sslcommerz_enabled || !form.payments.sslcommerz_store_id_masked
+                ? 'Not configured — add store credentials to enable'
+                : form.payments.sslcommerz_sandbox
+                ? 'Sandbox mode active'
+                : 'Live mode'
+            }
             enabled={form.payments.sslcommerz_enabled}
             onToggle={(v) => { setForm({ ...form, payments: { ...form.payments, sslcommerz_enabled: v } }); setDirty(true); }}
             meta={form.payments.sslcommerz_meta}

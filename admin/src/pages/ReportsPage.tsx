@@ -81,64 +81,88 @@ export default function ReportsPage() {
 
           <Card className="p-5">
             <h2 className="mb-4 text-sm font-bold">Sales by Day ({days} days)</h2>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.sales_by_day}>
-                  <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.2} />
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip formatter={(v: number) => [formatBdt(v), 'Sales']} />
-                  <Bar dataKey="sales" fill="#c48f14" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            {data.sales_by_day.length === 0 ? (
+              <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">
+                No completed/active sales recorded in the last {days} days (cancelled &amp; returned excluded).
+              </div>
+            ) : (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.sales_by_day}>
+                    <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.2} />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(v: number) => [formatBdt(v), 'Sales']} />
+                    <Bar dataKey="sales" fill="#c48f14" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </Card>
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card className="p-5">
               <h2 className="mb-3 text-sm font-bold">By Product</h2>
-              <table className="w-full text-sm">
-                <thead className="text-left text-xs text-muted-foreground">
-                  <tr>
-                    <th className="py-2">Product</th>
-                    <th className="py-2 text-right">Units</th>
-                    <th className="py-2 text-right">Revenue</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {data.by_product.map((p) => (
-                    <tr key={p.name}>
-                      <td className="py-2 font-medium">{p.name}</td>
-                      <td className="py-2 text-right tabular-nums">{p.units}</td>
-                      <td className="py-2 text-right font-bold tabular-nums">{formatBdt(p.revenue_bdt)}</td>
+              {data.by_product.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                  No product sales breakdown available yet.
+                </div>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className="text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th className="py-2">Product</th>
+                      <th className="py-2 text-right">Units</th>
+                      <th className="py-2 text-right">Revenue</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {data.by_product.map((p) => (
+                      <tr key={p.name}>
+                        <td className="py-2 font-medium">{p.name}</td>
+                        <td className="py-2 text-right tabular-nums">{p.units}</td>
+                        <td className="py-2 text-right font-bold tabular-nums">{formatBdt(p.revenue_bdt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </Card>
 
             <Card className="p-5 space-y-5">
               <div>
                 <h2 className="mb-3 text-sm font-bold">By Delivery Area</h2>
-                <div className="space-y-2 text-sm">
-                  {data.by_area.map((a) => (
-                    <div key={a.area} className="flex justify-between rounded-lg bg-muted/50 px-3 py-2">
-                      <span>{a.area} ({a.orders} orders)</span>
-                      <strong className="tabular-nums">{formatBdt(a.revenue_bdt)}</strong>
-                    </div>
-                  ))}
-                </div>
+                {data.by_area.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    No active orders by area yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2 text-sm">
+                    {data.by_area.map((a) => (
+                      <div key={a.area} className="flex justify-between rounded-lg bg-muted/50 px-3 py-2">
+                        <span>{a.area} ({a.orders} orders)</span>
+                        <strong className="tabular-nums">{formatBdt(a.revenue_bdt)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div>
                 <h2 className="mb-3 text-sm font-bold">Courier Success Rate</h2>
-                <div className="space-y-2 text-sm">
-                  {data.courier_success_rate.map((cs) => (
-                    <div key={cs.courier} className="flex justify-between rounded-lg bg-muted/50 px-3 py-2">
-                      <span>{cs.courier} ({cs.delivered} delivered / {cs.returned} returned)</span>
-                      <strong className="tabular-nums">{cs.rate_pct}%</strong>
-                    </div>
-                  ))}
-                </div>
+                {data.courier_success_rate.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    No courier consignments tracked yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2 text-sm">
+                    {data.courier_success_rate.map((cs) => (
+                      <div key={cs.courier} className="flex justify-between rounded-lg bg-muted/50 px-3 py-2">
+                        <span>{cs.courier} ({cs.delivered} delivered / {cs.returned} returned)</span>
+                        <strong className="tabular-nums">{cs.rate_pct}%</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </Card>
           </div>

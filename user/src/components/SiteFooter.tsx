@@ -100,7 +100,7 @@ export function SiteFooter({
         legal={legal}
         surface={isDark ? '#0D2218' : '#FBF6EC'}
         deep={isDark ? '#071710' : '#FBF6EC'}
-        ink={isDark ? '#E3B341' : '#0B2E1F'}
+        ink={isDark ? '#F5D77F' : '#0B2E1F'}
         paper={isDark ? '#071710' : '#FBF6EC'}
         weight={0.96}
         defaultTile={1}

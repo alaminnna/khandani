@@ -1507,6 +1507,36 @@ pub async fn get_order_by_id(
 
     let iso_created = created_at.replace(' ', "T") + "Z";
 
+    let hist_rows = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, String)>(
+        "SELECT status, label, note, actor, CAST(created_at AS CHAR) \
+         FROM order_status_history WHERE order_id = ? ORDER BY created_at ASC",
+    )
+    .bind(&oid)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let timeline: Vec<Value> = if hist_rows.is_empty() {
+        vec![json!({
+            "status": "pending",
+            "label": "Order placed",
+            "timestamp": iso_created,
+        })]
+    } else {
+        hist_rows
+            .into_iter()
+            .map(|(st, label, note, actor, ts)| {
+                json!({
+                    "status": st,
+                    "label": label,
+                    "note": note.unwrap_or_default(),
+                    "actor": actor.unwrap_or_default(),
+                    "timestamp": ts.replace(' ', "T") + "Z",
+                })
+            })
+            .collect()
+    };
+
     Ok(Json(json!({
         "id": oid,
         "order_number": order_number,
@@ -1528,13 +1558,7 @@ pub async fn get_order_by_id(
         "consignment_id": null,
         "tracking_code": null,
         "items": order_items,
-        "timeline": [
-            {
-                "status": "pending",
-                "label": "Order placed",
-                "timestamp": iso_created,
-            },
-        ],
+        "timeline": timeline,
         "notes": [],
         "created_at": iso_created,
         "updated_at": iso_created,
