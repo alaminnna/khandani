@@ -100,15 +100,13 @@ export async function getActiveProducts(params?: {
     list = list.filter((p) => p.category_slug === params.category);
   }
   if (params?.search) {
-    const q = params.search.toLowerCase().trim();
-    list = list.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.name_bn.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.description_bn.toLowerCase().includes(q) ||
-        p.description_en.toLowerCase().includes(q)
-    );
+    const tokens = params.search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (tokens.length > 0) {
+      list = list.filter((p) => {
+        const hay = `${p.name} ${p.name_bn} ${p.sku} ${p.slug} ${p.category} ${p.description_bn} ${p.description_en}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      });
+    }
   }
   if (params?.sort === 'price_asc') {
     list = [...list].sort(

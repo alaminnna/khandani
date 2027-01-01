@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
@@ -23,6 +23,10 @@ export function ProductsToolbar({
   const isEn = useLangStore((s) => s.lang === 'en');
   const [query, setQuery] = useState(initialSearch);
   const [filterOpen, setFilterOpen] = useState(false);
+
+  useEffect(() => {
+    setQuery(initialSearch);
+  }, [initialSearch]);
 
   const pushParams = (next: { search?: string; category?: string; sort?: string }) => {
     const sp = new URLSearchParams();
@@ -51,7 +55,9 @@ export function ProductsToolbar({
         <form onSubmit={handleSearch} className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B6F65]" />
           <input
-            type="search"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={isEn ? 'Search mustard oil...' : 'সরিষার তেল খুঁজুন...'}

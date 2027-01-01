@@ -94,21 +94,22 @@ export default function InventoryPage() {
   const stats = useMemo(() => {
     const activeRows = rows.filter((r) => r.status === 'Active');
     const totalUnits = activeRows.reduce((s, r) => s + r.stock, 0);
-    const lowCount = activeRows.filter((r) => r.stock <= 50).length;
+    const lowCount = activeRows.filter((r) => r.stock <= lowThreshold).length;
     const stockValue = activeRows.reduce((s, r) => s + r.stock * r.price_bdt, 0);
     return {
-      totalVariants: rows.length,
+      totalVariants: activeRows.length,
       totalUnits,
       lowCount,
       stockValue,
     };
-  }, [rows]);
+  }, [rows, lowThreshold]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (tab === 'healthy' && (r.status !== 'Active' || r.stock <= 50)) return false;
-      if (tab === 'low' && (r.status !== 'Active' || r.stock > 50)) return false;
+      if (tab === 'all' && r.status === 'Archived') return false;
+      if (tab === 'healthy' && (r.status !== 'Active' || r.stock <= lowThreshold)) return false;
+      if (tab === 'low' && (r.status !== 'Active' || r.stock > lowThreshold)) return false;
       if (tab === 'archived' && r.status !== 'Archived') return false;
       if (q) {
         return (
@@ -120,7 +121,7 @@ export default function InventoryPage() {
       }
       return true;
     });
-  }, [rows, search, tab]);
+  }, [rows, search, tab, lowThreshold]);
 
   const imageByVariant = useMemo(() => {
     const map = new Map<string, string>();
@@ -131,7 +132,7 @@ export default function InventoryPage() {
   }, [rows]);
 
   const tabs: Array<{ key: FilterTab; label: string; count: number }> = [
-    { key: 'all', label: 'All Variants', count: rows.length },
+    { key: 'all', label: 'Active Variants', count: rows.filter((r) => r.status === 'Active').length },
     { key: 'healthy', label: 'Healthy', count: rows.filter((r) => r.status === 'Active' && r.stock > lowThreshold).length },
     { key: 'low', label: 'Low Stock', count: rows.filter((r) => r.status === 'Active' && r.stock <= lowThreshold).length },
     { key: 'archived', label: 'Archived', count: rows.filter((r) => r.status === 'Archived').length },
