@@ -15,6 +15,7 @@ const NewOrderPage = lazy(() => import('@/pages/NewOrderPage'));
 const OrderDetailPage = lazy(() => import('@/pages/OrderDetailPage'));
 const ProductsPage = lazy(() => import('@/pages/ProductsPage'));
 const ProductEditPage = lazy(() => import('@/pages/ProductEditPage'));
+const ProductWizardPage = lazy(() => import('@/pages/ProductWizardPage'));
 const CategoriesPage = lazy(() => import('@/pages/CategoriesPage'));
 const MediaPage = lazy(() => import('@/pages/MediaPage'));
 const HeroSlidesPage = lazy(() => import('@/pages/HeroSlidesPage'));
@@ -108,7 +109,8 @@ export default function App() {
             <Route path="/orders/:id" element={<ProtectedRoute><OrderDetailPage /></ProtectedRoute>} />
             <Route path="/reviews" element={<ProtectedRoute><ReviewsPage /></ProtectedRoute>} />
             <Route path="/products" element={<ProtectedRoute><ProductsPage /></ProtectedRoute>} />
-            <Route path="/products/new" element={<ProtectedRoute><ProductEditPage /></ProtectedRoute>} />
+            <Route path="/products/new" element={<ProtectedRoute><ProductWizardPage /></ProtectedRoute>} />
+            <Route path="/products/:id/wizard" element={<ProtectedRoute><ProductWizardPage /></ProtectedRoute>} />
             <Route path="/products/:id" element={<ProtectedRoute><ProductEditPage /></ProtectedRoute>} />
             <Route path="/categories" element={<ProtectedRoute><CategoriesPage /></ProtectedRoute>} />
             <Route path="/media" element={<ProtectedRoute><MediaPage /></ProtectedRoute>} />

@@ -152,14 +152,12 @@ export default function ProductsPage() {
           >
             <Download className="h-4 w-4" /> Export CSV
           </Button>
-          <Button
-            onClick={() => {
-              setIsNew(true);
-              setEditing({ ...EMPTY_PRODUCT });
-            }}
+          <Link
+            to="/products/new"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 transition-opacity"
           >
             <Plus className="h-4 w-4" /> Add Product
-          </Button>
+          </Link>
         </div>
       </div>
 

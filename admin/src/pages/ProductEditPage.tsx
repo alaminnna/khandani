@@ -140,10 +140,20 @@ export default function ProductEditPage() {
             </p>
           </div>
         </div>
-        <Button type="submit" disabled={saveMut.isPending} className="gap-1.5">
-          <Save className="h-4 w-4" />
-          {saveMut.isPending ? 'Saving...' : isNew ? 'Create Product' : 'Save Changes'}
-        </Button>
+        <div className="flex items-center gap-2">
+          {!isNew && id && (
+            <Link
+              to={`/products/${id}/wizard`}
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-card px-3 text-xs font-semibold hover:bg-muted"
+            >
+              Step Wizard
+            </Link>
+          )}
+          <Button type="submit" disabled={saveMut.isPending} className="gap-1.5">
+            <Save className="h-4 w-4" />
+            {saveMut.isPending ? 'Saving...' : isNew ? 'Create Product' : 'Save Changes'}
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
