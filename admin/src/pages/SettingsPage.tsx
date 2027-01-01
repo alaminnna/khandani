@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   CreditCard,
   Globe,
+  Info,
   Lock,
   Megaphone,
   MessageSquare,
@@ -22,6 +23,7 @@ import type { CourierProvider, IntegrationsSettings } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Card, Input, Label, Textarea } from '@/components/ui/primitives';
 import { CopyField, IntegrationCard, SecretInput } from '@/components/settings/IntegrationCard';
+import { AboutVersionTab } from '@/components/settings/AboutVersionTab';
 import { ThemeFooterTab } from '@/components/settings/ThemeFooterTab';
 import { UsersSecurityTab } from '@/components/settings/UsersSecurityTab';
 
@@ -34,7 +36,8 @@ type TabKey =
   | 'seo'
   | 'theme'
   | 'store'
-  | 'users';
+  | 'users'
+  | 'about';
 
 const TABS: Array<{ key: TabKey; label: string; icon: typeof Activity; ownerOnly?: boolean }> = [
   { key: 'analytics', label: 'Analytics & Tracking', icon: Activity },
@@ -46,6 +49,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: typeof Activity; ownerOnly
   { key: 'theme', label: 'Theme & Footer', icon: Palette },
   { key: 'store', label: 'Store', icon: Store },
   { key: 'users', label: 'Users & Security', icon: Shield, ownerOnly: true },
+  { key: 'about', label: 'About', icon: Info },
 ];
 
 export default function SettingsPage() {
@@ -795,6 +799,9 @@ export default function SettingsPage() {
 
       {/* 8. Users & Security */}
       {tab === 'users' && <UsersSecurityTab integrations={form} />}
+
+      {/* 9. About / Version */}
+      {tab === 'about' && <AboutVersionTab />}
     </div>
   );
 }

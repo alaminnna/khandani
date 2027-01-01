@@ -343,6 +343,14 @@ export const adminApi = {
   deleteUser: (id: string) =>
     request<{ deleted: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }),
   getAuditLog: () => request<AuditLogEntry[]>('/admin/audit-log'),
+  getVersion: () =>
+    request<{
+      version: string;
+      git_commit: string;
+      git_commit_short: string;
+      build_time: string;
+      db_status: string;
+    }>('/version'),
 
   // ISR Revalidation Webhook (calls Next.js /api/revalidate in live mode)
   triggerRevalidate: async (paths: string[] = ['/', '/products']) => {

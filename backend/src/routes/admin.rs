@@ -3299,3 +3299,49 @@ pub async fn delete_media(
     write_audit(pool, &claims, "media.delete", &filename, json!({ "b2_versions_deleted": deleted_versions })).await;
     Ok(Json(json!({ "deleted": true, "id": id, "b2_versions_deleted": deleted_versions })))
 }
+
+pub async fn get_version(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+
+    let version = env!("CARGO_PKG_VERSION");
+
+    let git_commit = std::env::var("RENDER_GIT_COMMIT")
+        .or_else(|_| std::env::var("GITHUB_SHA"))
+        .or_else(|_| std::env::var("GIT_COMMIT"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| option_env!("GIT_COMMIT").unwrap_or("unknown").to_string());
+
+    let git_commit_short: String = if git_commit == "unknown" {
+        "unknown".to_string()
+    } else {
+        git_commit.chars().take(7).collect()
+    };
+
+    let build_time = std::env::var("BUILD_TIME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| option_env!("BUILD_TIME").unwrap_or("unknown").to_string());
+
+    let db_status = if let Some(pool) = &state.pool {
+        match sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(pool).await {
+            Ok(_) => "connected",
+            Err(_) => "error",
+        }
+    } else {
+        "disconnected"
+    };
+
+    Ok(Json(json!({
+        "version": version,
+        "git_commit": git_commit,
+        "git_commit_short": git_commit_short,
+        "build_time": build_time,
+        "db_status": db_status,
+    })))
+}

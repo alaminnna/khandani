@@ -201,6 +201,7 @@ async fn main() {
         .route("/admin/media/{id}", axum::routing::patch(routes::admin::patch_media).delete(routes::admin::delete_media))
         .route("/admin/media/{id}/preview", get(routes::admin::preview_media))
         .route("/admin/servers", get(routes::admin::get_configured_servers))
+        .route("/version", get(routes::admin::get_version))
         .route("/admin/jobs", get(routes::admin::get_jobs))
         .route("/admin/audit-log", get(routes::admin::get_audit_log))
         .route("/admin/users", get(routes::admin::list_users));
