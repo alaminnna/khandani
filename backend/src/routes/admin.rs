@@ -1675,6 +1675,292 @@ pub async fn set_order_status(
     Ok(Json(json!({ "id": id, "status": st, "stock_restored": stock_restored })))
 }
 
+#[derive(Deserialize)]
+pub struct AdminOrderItemInput {
+    pub variant_id: String,
+    pub qty: i32,
+    pub unit_price_override: Option<i32>,
+    pub override_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct AdminCreateOrderInput {
+    pub customer_name: String,
+    pub phone: String,
+    pub address: String,
+    pub area: String,
+    pub items: Vec<AdminOrderItemInput>,
+    pub delivery_charge_override: Option<i32>,
+    pub discount_bdt: Option<i32>,
+    pub coupon_code: Option<String>,
+    pub payment_method: Option<String>,
+    pub advance_paid_bdt: Option<i32>,
+    pub source: Option<String>,
+    pub note: Option<String>,
+    pub status: Option<String>,
+}
+
+pub async fn create_admin_order(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(input): Json<AdminCreateOrderInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let name = input.customer_name.trim();
+    let phone = input.phone.trim();
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if name.is_empty() || digits.len() < 11 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_INPUT", "message": "Customer name and valid 11-digit BD phone are required." } })),
+        ));
+    }
+    if input.items.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "EMPTY_ITEMS", "message": "Order must contain at least one item." } })),
+        ));
+    }
+
+    let source_clean = input
+        .source
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| ["website", "phone", "facebook", "whatsapp", "other"].contains(&s.as_str()))
+        .unwrap_or_else(|| "phone".to_string());
+
+    let status_clean = input
+        .status
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| *s == "pending" || *s == "confirmed")
+        .unwrap_or_else(|| "pending".to_string());
+
+    let payment_method = input
+        .payment_method
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| *s == "cod" || *s == "paid_advance")
+        .unwrap_or_else(|| "cod".to_string());
+
+    let payment_status = if payment_method == "paid_advance" { "paid" } else { "unpaid" };
+    let discount_bdt = input.discount_bdt.unwrap_or(0).max(0) as i64;
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+
+    let mut subtotal: i64 = 0;
+    let mut raw_weight: f64 = 0.0;
+    let mut resolved_items: Vec<(String, String, String, String, i32, i64, f64)> = Vec::new();
+    let mut override_notes: Vec<String> = Vec::new();
+
+    for it in &input.items {
+        if it.qty <= 0 {
+            let _ = tx.rollback().await;
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_QTY", "message": "Quantity must be at least 1." } })),
+            ));
+        }
+
+        let row: Option<(String, String, String, i32, i32, f64)> = sqlx::query_as(
+            "SELECT p.name, pv.size, pv.sku, pv.price_bdt, pv.stock, CAST(pv.weight_kg AS DOUBLE) \
+             FROM product_variants pv \
+             JOIN products p ON p.id = pv.product_id \
+             WHERE pv.id = ? FOR UPDATE",
+        )
+        .bind(&it.variant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        let Some((product_name, size, sku, db_price, stock, w_kg)) = row else {
+            let _ = tx.rollback().await;
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_VARIANT", "message": format!("Variant {} not found", it.variant_id) } })),
+            ));
+        };
+
+        if stock < it.qty {
+            let _ = tx.rollback().await;
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({ "error": { "code": "OUT_OF_STOCK", "message": format!("Insufficient stock for {sku} (available: {stock})") } })),
+            ));
+        }
+
+        sqlx::query("UPDATE product_variants SET stock = stock - ? WHERE id = ?")
+            .bind(it.qty)
+            .bind(&it.variant_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+
+        let unit_price = match it.unit_price_override {
+            Some(p) if p >= 0 && p != db_price => {
+                let reason = it.override_reason.as_deref().unwrap_or("manual override").trim();
+                override_notes.push(format!("{sku}: ৳{db_price}->৳{p} ({reason})"));
+                p as i64
+            }
+            _ => db_price as i64,
+        };
+
+        let effective_w_kg = if w_kg > 0.0 {
+            w_kg
+        } else {
+            crate::services::delivery::estimate_variant_weight_kg(&size)
+        };
+
+        subtotal += unit_price * it.qty as i64;
+        raw_weight += effective_w_kg * it.qty as f64;
+        resolved_items.push((it.variant_id.clone(), product_name, size, sku, it.qty, unit_price, effective_w_kg));
+    }
+
+    let zone = if input.area == "inside_dhaka" {
+        crate::services::delivery::DeliveryZoneId::InsideDhaka
+    } else if input.area == "dhaka_suburb" {
+        crate::services::delivery::DeliveryZoneId::DhakaSuburb
+    } else {
+        crate::services::delivery::DeliveryZoneId::OutsideDhaka
+    };
+    let zone_str = if input.area == "inside_dhaka" {
+        "inside_dhaka"
+    } else if input.area == "dhaka_suburb" {
+        "dhaka_suburb"
+    } else {
+        "outside_dhaka"
+    };
+
+    let quote = crate::services::delivery::calculate_delivery_quote(
+        zone,
+        raw_weight,
+        subtotal,
+        0.1,
+        3000,
+        5.0,
+        1.0,
+    );
+    let delivery_charge = match input.delivery_charge_override {
+        Some(dc) if dc >= 0 => dc as i64,
+        _ => quote.customer_charge,
+    };
+
+    let total = (subtotal - discount_bdt).max(0) + delivery_charge;
+    let order_id = Uuid::new_v4().to_string();
+    let order_number = format!("KF-2027-{}", &order_id[..6].to_uppercase());
+    let idem_key = format!("manual-{order_id}");
+
+    let mut note_parts = vec![format!("[Source: {source_clean}]")];
+    if let Some(adv) = input.advance_paid_bdt.filter(|v| *v > 0) {
+        note_parts.push(format!("[Advance: ৳{adv}]"));
+    }
+    if !override_notes.is_empty() {
+        note_parts.push(format!("[Price override: {}]", override_notes.join("; ")));
+    }
+    if let Some(n) = input.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        note_parts.push(n.to_string());
+    }
+    let final_note = note_parts.join(" ");
+
+    // Upsert customer record (best effort)
+    let _ = sqlx::query(
+        "INSERT INTO customers (id, phone, name, address, order_count) VALUES (?, ?, ?, ?, 1) \
+         ON DUPLICATE KEY UPDATE name = VALUES(name), address = VALUES(address), order_count = order_count + 1",
+    )
+    .bind(format!("cust-{}", &Uuid::new_v4().to_string()[..8]))
+    .bind(phone)
+    .bind(name)
+    .bind(input.address.trim())
+    .execute(&mut *tx)
+    .await;
+
+    sqlx::query(
+        "INSERT INTO orders (id, order_number, idempotency_key, customer_name, phone, address, area, zone_id, weight_kg, subtotal, discount_bdt, coupon_code, delivery_charge, courier_cost_estimate, cod_fee_estimate, net_margin, total, status, payment_status, payment_method, note) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&order_id)
+    .bind(&order_number)
+    .bind(&idem_key)
+    .bind(name)
+    .bind(phone)
+    .bind(input.address.trim())
+    .bind(zone_str)
+    .bind(zone_str)
+    .bind(quote.billable_weight_kg)
+    .bind(subtotal as i32)
+    .bind(discount_bdt as i32)
+    .bind(&input.coupon_code)
+    .bind(delivery_charge as i32)
+    .bind(quote.courier_cost as i32)
+    .bind(quote.cod_fee as i32)
+    .bind(quote.net_margin as i32)
+    .bind(total as i32)
+    .bind(&status_clean)
+    .bind(payment_status)
+    .bind(&payment_method)
+    .bind(&final_note)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    for (vid, product_name, size, sku, qty, unit_price, w_kg) in resolved_items {
+        sqlx::query(
+            "INSERT INTO order_items (id, order_id, variant_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt, weight_kg) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&order_id)
+        .bind(vid)
+        .bind(product_name)
+        .bind(size)
+        .bind(sku)
+        .bind(qty)
+        .bind(unit_price as i32)
+        .bind((unit_price * qty as i64) as i32)
+        .bind(w_kg)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+    }
+
+    let _ = sqlx::query(
+        "INSERT INTO order_status_history (id, order_id, status, label, note, actor) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&order_id)
+    .bind(&status_clean)
+    .bind(format!("Manual order created ({source_clean})"))
+    .bind(&final_note)
+    .bind(&claims.email)
+    .execute(&mut *tx)
+    .await;
+
+    tx.commit().await.map_err(db_err)?;
+    state.invalidate_bootstrap_cache().await;
+
+    write_audit(
+        pool,
+        &claims,
+        "order.create_manual",
+        &format!("orders/{order_number}"),
+        json!({ "source": source_clean, "total": total, "status": status_clean }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": order_id,
+        "order_number": order_number,
+        "subtotal": subtotal,
+        "discount": discount_bdt,
+        "delivery_charge": delivery_charge,
+        "total": total,
+        "status": status_clean,
+        "source": source_clean
+    })))
+}
+
 // ---------------------------------------------------------------------------
 // Dashboard, Order Counts, Settings GET, Inventory, Customers (Real TiDB)
 // ---------------------------------------------------------------------------

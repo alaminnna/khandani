@@ -69,6 +69,19 @@ export function CommandPalette({
       tokens.length === 0 || tokens.every((t) => hay.includes(t));
     const out: SearchResult[] = [];
 
+    if (
+      tokens.length === 0 ||
+      matches('create order new manual order phone facebook whatsapp')
+    ) {
+      out.push({
+        id: 'action-new-order',
+        group: 'orders',
+        title: isEn ? '+ New Manual Order' : '+ নতুন ম্যানুয়াল অর্ডার',
+        subtitle: isEn ? 'Create phone / Facebook / WhatsApp order' : 'ফোন / ফেসবুক / হোয়াটসঅ্যাপ অর্ডার',
+        to: '/orders/new',
+      });
+    }
+
     for (const o of ordersData?.items ?? []) {
       const hay = `${o.order_number} ${o.customer_name} ${o.phone}`.toLowerCase();
       if (matches(hay)) {

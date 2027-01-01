@@ -135,6 +135,36 @@ export const adminApi = {
     return request<PaginatedResponse<AdminOrder>>(`/admin/orders?${q.toString()}`);
   },
   getOrder: (id: string) => request<AdminOrder>(`/admin/orders/${id}`),
+  createOrder: (payload: {
+    customer_name: string;
+    phone: string;
+    address: string;
+    area: 'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka';
+    items: Array<{
+      variant_id: string;
+      qty: number;
+      unit_price_override?: number;
+      override_reason?: string;
+    }>;
+    delivery_charge_override?: number;
+    discount_bdt?: number;
+    coupon_code?: string;
+    payment_method?: 'cod' | 'paid_advance';
+    advance_paid_bdt?: number;
+    source?: 'website' | 'phone' | 'facebook' | 'whatsapp' | 'other';
+    note?: string;
+    status?: 'pending' | 'confirmed';
+  }) =>
+    request<{
+      id: string;
+      order_number: string;
+      subtotal: number;
+      discount: number;
+      delivery_charge: number;
+      total: number;
+      status: OrderStatus;
+      source: string;
+    }>('/admin/orders', { method: 'POST', body: payload }),
   updateOrder: (id: string, patch: Partial<AdminOrder>) =>
     request<AdminOrder>(`/admin/orders/${id}`, { method: 'PATCH', body: patch }),
   confirmOrder: (id: string, courier: CourierProvider) =>

@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'cancelled';
 
 export type PaymentStatus = 'unpaid' | 'paid';
-export type DeliveryArea = 'inside_dhaka' | 'outside_dhaka';
+export type DeliveryArea = 'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka';
 export type PaymentMethod = 'cod' | 'bkash_manual' | 'nagad_manual' | 'bkash_pgw' | 'nagad_pgw' | 'sslcommerz';
 export type CourierProvider = 'steadfast' | 'pathao';
 export type AdminRole = 'owner' | 'staff';

@@ -140,17 +140,23 @@ export default function DashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to="/orders?status=pending"
+            to="/orders/new"
             className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 active:scale-[0.98] transition-all"
           >
-            <Clock className="h-3.5 w-3.5 text-[#E3B341]" />
+            <Plus className="h-3.5 w-3.5 text-[#E3B341]" />
+            {isEn ? 'New Order' : 'নতুন অর্ডার'}
+          </Link>
+          <Link
+            to="/orders?status=pending"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-4 text-xs font-semibold hover:bg-muted active:scale-[0.98] transition-all"
+          >
+            <Clock className="h-3.5 w-3.5" />
             {isEn ? 'Pending Orders' : 'পেন্ডিং অর্ডার'}
           </Link>
           <Link
             to="/products"
             className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-4 text-xs font-semibold hover:bg-muted active:scale-[0.98] transition-all"
           >
-            <Plus className="h-3.5 w-3.5" />
             {isEn ? 'Products' : 'পণ্য দেখুন'}
           </Link>
         </div>
