@@ -22,7 +22,7 @@ export interface ProductPacket {
 
 async function serverFetch<T>(path: string, tags: string[], revalidate = 5): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
-    next: { revalidate, tags },
+    ...(revalidate <= 0 ? { cache: 'no-store' as const } : { next: { revalidate, tags } }),
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`API ${path} failed (${res.status})`);
@@ -32,6 +32,8 @@ async function serverFetch<T>(path: string, tags: string[], revalidate = 5): Pro
 /**
  * Single deduped bootstrap packet per SSR render (settings + categories + hero + products).
  * Uses React cache() so layout.tsx, page.tsx, and generateMetadata share 1 fetch.
+ * Backend already caches in memory with immediate invalidation on admin mutations,
+ * so revalidate: 0 (no-store) guarantees zero stale category/product mismatches.
  */
 export const getBootstrap = cache(async (): Promise<BootstrapPacket> => {
   if (USE_MOCKS) {
@@ -67,6 +69,47 @@ export const getBootstrap = cache(async (): Promise<BootstrapPacket> => {
   }
 });
 
+/**
+ * Uncached bootstrap fetch for force-dynamic edge routes (like /category/[slug]).
+ * Deduped per request via React cache() so generateMetadata and page share 1 fetch.
+ * Backend already serves from its invalidated RAM cache.
+ */
+export const getBootstrapFresh = cache(async (): Promise<BootstrapPacket> => {
+  if (USE_MOCKS) return getBootstrap();
+  try {
+    const packet = await serverFetch<BootstrapPacket>('/bootstrap', ['bootstrap', 'categories', 'products'], 0);
+    return {
+      settings: packet.settings,
+      categories: Array.isArray(packet.categories) ? packet.categories : [],
+      hero_slides: Array.isArray(packet.hero_slides) ? packet.hero_slides : [],
+      products: Array.isArray(packet.products) ? packet.products : [],
+    };
+  } catch {
+    return getBootstrap();
+  }
+});
+
+export async function getCategoryPageData(slug: string): Promise<{
+  settings: PublicSettings;
+  categories: Category[];
+  products: Product[];
+}> {
+  const packet = await getBootstrapFresh();
+  const target = slug.trim().toLowerCase();
+  const categories = packet.categories
+    .filter((c) => c.show_on_website)
+    .sort((a, b) => a.sort - b.sort)
+    .map((c) => {
+      const cSlug = (c.slug || '').trim().toLowerCase();
+      return {
+        ...c,
+        product_count: packet.products.filter((p) => (p.category_slug || '').trim().toLowerCase() === cSlug).length,
+      };
+    });
+  const products = packet.products.filter((p) => (p.category_slug || '').trim().toLowerCase() === target);
+  return { settings: packet.settings, categories, products };
+}
+
 export async function getPublicSettings(): Promise<PublicSettings> {
   const { settings } = await getBootstrap();
   return settings;
@@ -77,10 +120,13 @@ export async function getCategories(): Promise<Category[]> {
   return categories
     .filter((c) => c.show_on_website)
     .sort((a, b) => a.sort - b.sort)
-    .map((c) => ({
-      ...c,
-      product_count: products.filter((p) => p.category_slug === c.slug).length,
-    }));
+    .map((c) => {
+      const slug = (c.slug || '').trim().toLowerCase();
+      return {
+        ...c,
+        product_count: products.filter((p) => (p.category_slug || '').trim().toLowerCase() === slug).length,
+      };
+    });
 }
 
 export async function getHeroSlides(): Promise<HeroSlide[]> {
@@ -97,7 +143,8 @@ export async function getActiveProducts(params?: {
   let list = products;
 
   if (params?.category) {
-    list = list.filter((p) => p.category_slug === params.category);
+    const target = params.category.trim().toLowerCase();
+    list = list.filter((p) => (p.category_slug || '').trim().toLowerCase() === target);
   }
   if (params?.search) {
     const tokens = params.search.toLowerCase().trim().split(/\s+/).filter(Boolean);

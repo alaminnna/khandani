@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getActiveProducts, getCategories, getPublicSettings } from '@/lib/api-server';
+import { getCategoryPageData } from '@/lib/api-server';
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 
 export const runtime = 'edge';
-export const revalidate = 5;
+export const dynamic = 'force-dynamic';
 export const dynamicParams = true;
 
 export async function generateMetadata({
@@ -15,10 +15,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const [categories, products] = await Promise.all([
-    getCategories(),
-    getActiveProducts({ category: slug }),
-  ]);
+  const { categories, products } = await getCategoryPageData(slug);
   const cat = categories.find((c) => c.slug === slug);
   if (!cat) return { title: 'Category Not Found' };
 
@@ -61,11 +58,7 @@ export default async function CategoryPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const [settings, categories, products] = await Promise.all([
-    getPublicSettings(),
-    getCategories(),
-    getActiveProducts({ category: slug }),
-  ]);
+  const { settings, categories, products } = await getCategoryPageData(slug);
   const cat = categories.find((c) => c.slug === slug);
   if (!cat) notFound();
 
