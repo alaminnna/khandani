@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { getActiveProducts, getPublicSettings } from '@/lib/api-server';
 import { SimpleOrderClient } from '@/components/SimpleOrderClient';
 
+export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
