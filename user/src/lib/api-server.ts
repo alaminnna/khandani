@@ -20,7 +20,7 @@ export interface ProductPacket {
   reviews_summary?: { count: number; average: number };
 }
 
-async function serverFetch<T>(path: string, tags: string[], revalidate = 60): Promise<T> {
+async function serverFetch<T>(path: string, tags: string[], revalidate = 5): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     next: { revalidate, tags },
     headers: { Accept: 'application/json' },
@@ -43,7 +43,7 @@ export const getBootstrap = cache(async (): Promise<BootstrapPacket> => {
     };
   }
   try {
-    const packet = await serverFetch<BootstrapPacket>('/bootstrap', ['bootstrap', 'settings', 'categories', 'hero-slides', 'products'], 60);
+    const packet = await serverFetch<BootstrapPacket>('/bootstrap', ['bootstrap', 'settings', 'categories', 'hero-slides', 'products'], 5);
     return {
       settings: packet.settings,
       categories: Array.isArray(packet.categories) ? packet.categories : [],
@@ -53,10 +53,10 @@ export const getBootstrap = cache(async (): Promise<BootstrapPacket> => {
   } catch {
     // Graceful fallback to individual endpoints if older backend instance is rolling out
     const [settings, categories, hero_slides, productsWrap] = await Promise.all([
-      serverFetch<PublicSettings>('/settings/public', ['settings'], 60),
-      serverFetch<Category[]>('/categories', ['categories'], 60),
-      serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 60),
-      serverFetch<{ items: Product[] }>('/products?per_page=100', ['products'], 60),
+      serverFetch<PublicSettings>('/settings/public', ['settings'], 5),
+      serverFetch<Category[]>('/categories', ['categories'], 5),
+      serverFetch<HeroSlide[]>('/hero-slides', ['hero-slides'], 5),
+      serverFetch<{ items: Product[] }>('/products?per_page=100', ['products'], 5),
     ]);
     return {
       settings,
@@ -128,7 +128,7 @@ export const getProductBySlug = cache(async (slug: string): Promise<ProductPacke
       return await serverFetch<ProductPacket>(
         `/products/${encodeURIComponent(slug)}/packet`,
         ['products', `product-${slug}`],
-        60
+        5
       );
     } catch {
       // Fallback to cached bootstrap snapshot

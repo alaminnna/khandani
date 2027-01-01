@@ -5,7 +5,7 @@ import { ProductCard } from '@/components/ProductCard';
 import { ProductsToolbar } from '@/components/ProductsToolbar';
 
 export const runtime = 'edge';
-export const revalidate = 60;
+export const revalidate = 5;
 
 export async function generateMetadata({
   searchParams,

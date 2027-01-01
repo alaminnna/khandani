@@ -107,6 +107,34 @@ pub fn calculate_delivery_quote(
     }
 }
 
+/// Exact server-side mirror of /user delivery.ts estimateVariantWeightKg.
+/// Used as default when a variant's weight_kg is missing or <= 0.
+pub fn estimate_variant_weight_kg(size: &str) -> f64 {
+    let s = size.trim().to_lowercase();
+    let num_str: String = s
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let Ok(num) = num_str.parse::<f64>() else {
+        return 0.5;
+    };
+    if num <= 0.0 || num.is_nan() {
+        return 0.5;
+    }
+    let val = if s.contains("ml") {
+        (num / 1000.0) * 0.92
+    } else if s.contains('l') {
+        num * 0.92
+    } else if s.contains("kg") {
+        num
+    } else if s.contains('g') {
+        num / 1000.0
+    } else {
+        0.5
+    };
+    (val * 100.0).round() / 100.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +146,15 @@ mod tests {
         assert_eq!(q.customer_charge, 105);
         assert_eq!(q.courier_cost, 95);
         assert!(q.customer_charge > q.courier_cost);
+    }
+
+    #[test]
+    fn inside_dhaka_500ml_oil_matches_client() {
+        let w = estimate_variant_weight_kg("500ml");
+        assert_eq!(w, 0.46);
+        let q = calculate_delivery_quote(DeliveryZoneId::InsideDhaka, w, 150, 0.1, 3000, 5.0, 1.0);
+        assert_eq!(q.billable_weight_kg, 0.56);
+        assert_eq!(q.customer_charge, 85);
     }
 
     #[test]

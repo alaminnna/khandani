@@ -4,7 +4,7 @@ import { HeroMorph } from '@/components/HeroMorph';
 import { HomeSectionsClient } from '@/components/HomeSectionsClient';
 import { JsonLd } from '@/components/JsonLd';
 
-export const revalidate = 60;
+export const revalidate = 5;
 
 export const metadata: Metadata = {
   title: {

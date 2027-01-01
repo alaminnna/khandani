@@ -7,12 +7,12 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use crate::services::delivery::{calculate_delivery_quote, DeliveryZoneId};
+use crate::services::delivery::{calculate_delivery_quote, estimate_variant_weight_kg, DeliveryZoneId};
 use crate::state::{AppState, CachedPacket};
 
-const BOOTSTRAP_CACHE_TTL: Duration = Duration::from_secs(60);
+const BOOTSTRAP_CACHE_TTL: Duration = Duration::from_secs(15);
 const PUBLIC_PACKET_CACHE_CONTROL: &str =
-    "public, max-age=15, s-maxage=60, stale-while-revalidate=300";
+    "public, max-age=0, s-maxage=5, must-revalidate";
 
 fn compute_etag(body: &Value) -> String {
     let bytes = serde_json::to_vec(body).unwrap_or_default();
@@ -104,18 +104,34 @@ pub async fn get_product_packet(
     State(state): State<AppState>,
     Path(slug): Path<String>,
 ) -> Response {
-    let (_, bootstrap) = load_or_build_bootstrap(&state).await;
-    let products = bootstrap
+    let (_, mut bootstrap) = load_or_build_bootstrap(&state).await;
+    let mut products = bootstrap
         .get("products")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
 
-    let Some(product) = products
+    let mut found = products
         .iter()
         .find(|p| p.get("slug").and_then(Value::as_str) == Some(slug.as_str()))
-        .cloned()
-    else {
+        .cloned();
+
+    if found.is_none() {
+        // Cache may have been built just before this product was created; rebuild once from DB
+        state.invalidate_bootstrap_cache().await;
+        (_, bootstrap) = load_or_build_bootstrap(&state).await;
+        products = bootstrap
+            .get("products")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        found = products
+            .iter()
+            .find(|p| p.get("slug").and_then(Value::as_str) == Some(slug.as_str()))
+            .cloned();
+    }
+
+    let Some(product) = found else {
         return (
             StatusCode::NOT_FOUND,
             Json(ApiErrorBody {
@@ -568,8 +584,8 @@ pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
         .fetch_all(pool)
         .await;
 
-        let vars = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>)>(
-            "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image FROM product_variants ORDER BY price_bdt ASC",
+        let vars = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>, f64)>(
+            "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image, CAST(weight_kg AS DOUBLE) FROM product_variants ORDER BY price_bdt ASC",
         )
         .fetch_all(pool)
         .await
@@ -583,11 +599,17 @@ pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
                     let p_vars: Vec<Value> = vars
                         .iter()
                         .filter(|v| v.1 == id)
-                        .map(|(vid, pid, size, price, comp, stock, vsku, img)| {
+                        .map(|(vid, pid, size, price, comp, stock, vsku, img, w_kg)| {
+                            let effective_weight = if *w_kg > 0.0 {
+                                *w_kg
+                            } else {
+                                estimate_variant_weight_kg(size)
+                            };
                             json!({
                                 "id": vid, "product_id": pid, "size": size,
                                 "price_bdt": price, "compare_at_bdt": comp,
-                                "stock": stock, "sku": vsku, "image": img
+                                "stock": stock, "sku": vsku, "image": img,
+                                "weight_kg": effective_weight
                             })
                         })
                         .collect();
@@ -830,11 +852,14 @@ pub async fn create_order(
     // Recompute subtotal & weight server-side + lock stock rows
     let mut subtotal: i64 = 0;
     let mut raw_weight: f64 = 0.0;
-    let mut resolved_items: Vec<(String, String, String, i32, i64, f64)> = Vec::new();
+    let mut resolved_items: Vec<(String, String, String, String, i32, i64, f64)> = Vec::new();
 
     for it in &input.items {
-        let row: Option<(String, String, i32, i32, f64)> = sqlx::query_as(
-            "SELECT size, sku, price_bdt, stock, CAST(weight_kg AS DOUBLE) FROM product_variants WHERE id = ? FOR UPDATE",
+        let row: Option<(String, String, String, i32, i32, f64)> = sqlx::query_as(
+            "SELECT p.name, pv.size, pv.sku, pv.price_bdt, pv.stock, CAST(pv.weight_kg AS DOUBLE) \
+             FROM product_variants pv \
+             JOIN products p ON p.id = pv.product_id \
+             WHERE pv.id = ? FOR UPDATE",
         )
         .bind(&it.variant_id)
         .fetch_optional(&mut *tx)
@@ -843,7 +868,7 @@ pub async fn create_order(
             (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
         })?;
 
-        let Some((size, sku, price, stock, w_kg)) = row else {
+        let Some((product_name, size, sku, price, stock, w_kg)) = row else {
             let _ = tx.rollback().await;
             return Err((StatusCode::BAD_REQUEST, Json(ApiErrorBody { error: ApiErrorInner { code: "INVALID_VARIANT", message: format!("Variant {} not found", it.variant_id) } })));
         };
@@ -860,9 +885,14 @@ pub async fn create_order(
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
             })?;
 
+        let effective_w_kg = if w_kg > 0.0 {
+            w_kg
+        } else {
+            estimate_variant_weight_kg(&size)
+        };
         subtotal += price as i64 * it.qty as i64;
-        raw_weight += w_kg * it.qty as f64;
-        resolved_items.push((it.variant_id.clone(), size, sku, it.qty, price as i64, w_kg));
+        raw_weight += effective_w_kg * it.qty as f64;
+        resolved_items.push((it.variant_id.clone(), product_name, size, sku, it.qty, price as i64, effective_w_kg));
     }
 
     let zone = if input.area == "inside_dhaka" {
@@ -905,7 +935,7 @@ pub async fn create_order(
         (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
     })?;
 
-    for (vid, size, sku, qty, unit_price, w_kg) in resolved_items {
+    for (vid, product_name, size, sku, qty, unit_price, w_kg) in resolved_items {
         sqlx::query(
             "INSERT INTO order_items (id, order_id, variant_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt, weight_kg) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -913,7 +943,7 @@ pub async fn create_order(
         .bind(uuid::Uuid::new_v4().to_string())
         .bind(&order_id)
         .bind(vid)
-        .bind("Khandani Item")
+        .bind(product_name)
         .bind(size)
         .bind(sku)
         .bind(qty)
@@ -939,6 +969,8 @@ pub async fn create_order(
     tx.commit().await.map_err(|e| {
         (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
     })?;
+
+    state.invalidate_bootstrap_cache().await;
 
     Ok(Json(json!({
         "order_number": order_number,

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Archive, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
-import { assetUrl, formatBdt } from '@/lib/utils';
+import { assetUrl, formatBdt, mediaProxyUrl } from '@/lib/utils';
 import type { Product, ProductVariant } from '@/types/api';
 import { MediaPicker } from '@/components/MediaPicker';
 import { Button } from '@/components/ui/button';
@@ -39,6 +39,7 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState<Partial<Product> | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [revealedProductIds, setRevealedProductIds] = useState<Record<string, boolean>>({});
+  const [proxyFallbackIds, setProxyFallbackIds] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null);
   const [deleteConfirmName, setDeleteConfirmName] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Active' | 'Archived' | 'All'>('Active');
@@ -55,33 +56,42 @@ export default function ProductsPage() {
   });
 
   const saveMut = useMutation({
-    mutationFn: (payload: Partial<Product>) =>
-      isNew
-        ? adminApi.createProduct(payload)
-        : adminApi.updateProduct(payload.id!, payload),
-    onSuccess: () => {
+    mutationFn: (payload: Partial<Product>) => {
+      const normalized = { ...payload };
+      if (!normalized.images?.length) {
+        const firstVarImg = normalized.variants?.find((v) => v.image)?.image;
+        if (firstVarImg) normalized.images = [firstVarImg];
+      }
+      return isNew
+        ? adminApi.createProduct(normalized)
+        : adminApi.updateProduct(normalized.id!, normalized);
+    },
+    onSuccess: async () => {
       toast.success(isNew ? 'Product created' : 'Product updated');
       setEditing(null);
-      qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.refetchQueries({ queryKey: ['admin-products'] });
     },
   });
 
   const toggleArchiveMut = useMutation({
     mutationFn: ({ id, nextStatus }: { id: string; nextStatus: 'Active' | 'Archived' }) =>
       adminApi.updateProduct(id, { status: nextStatus }),
-    onSuccess: (_res, vars) => {
+    onSuccess: async (_res, vars) => {
       toast.success(vars.nextStatus === 'Archived' ? 'Product archived' : 'Product restored');
-      qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.refetchQueries({ queryKey: ['admin-products'] });
     },
   });
 
   const deleteProductMut = useMutation({
     mutationFn: (id: string) => adminApi.deleteProduct(id),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success('Product permanently deleted');
       setDeleteTarget(null);
       setDeleteConfirmName('');
-      qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.refetchQueries({ queryKey: ['admin-products'] });
     },
     onError: (err) => {
       toast.error(
@@ -196,19 +206,26 @@ export default function ProductsPage() {
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
-                            {revealedProductIds[p.id] && images[0] ? (
-                              <img
-                                src={assetUrl(images[0])}
-                                alt={p.name}
-                                width={44}
-                                height={44}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <ImageIcon className="h-4 w-4 text-muted-foreground" />
-                            )}
+                            {(() => {
+                              const thumb = images[0] || variants.find((v) => v.image)?.image;
+                              if (!thumb) return <ImageIcon className="h-4 w-4 text-muted-foreground" />;
+                              return (
+                                <img
+                                  src={proxyFallbackIds[p.id] ? mediaProxyUrl(thumb) : assetUrl(thumb)}
+                                  alt={p.name}
+                                  width={44}
+                                  height={44}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="h-full w-full object-cover"
+                                  onError={() => {
+                                    if (!proxyFallbackIds[p.id]) {
+                                      setProxyFallbackIds((prev) => ({ ...prev, [p.id]: true }));
+                                    }
+                                  }}
+                                />
+                              );
+                            })()}
                           </div>
                           <div>
                             <p className="font-semibold">{p.name}</p>
@@ -375,6 +392,19 @@ export default function ProductsPage() {
                 />
                 New arrival
               </label>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Main Product Image</Label>
+              <MediaPicker
+                label={editing.name || 'Main Product Image'}
+                value={editing.images?.[0] || ''}
+                emptyLabel="Pick main image (or leave blank to use first variant image)"
+                onChange={(url) => {
+                  const rest = (editing.images || []).slice(1);
+                  setEditing({ ...editing, images: url ? [url, ...rest] : rest });
+                }}
+              />
             </div>
 
             {/* Variants Editor */}

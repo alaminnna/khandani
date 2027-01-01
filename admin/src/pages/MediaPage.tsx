@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
-import { assetUrl, cn, formatDate } from '@/lib/utils';
+import { assetUrl, cn, formatDate, mediaProxyUrl } from '@/lib/utils';
 import { useIsEn } from '@/stores/langStore';
 import type { MediaItem } from '@/types/api';
 import { Button } from '@/components/ui/button';
@@ -69,6 +69,9 @@ export default function MediaPage() {
   const [activeItem, setActiveItem] = useState<MediaItem | null>(null);
   const [editAlt, setEditAlt] = useState('');
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+  const [proxyFallbackIds, setProxyFallbackIds] = useState<Record<string, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<MediaItem | null>(null);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   // Metadata-only fetch — NO polling, NO background refetch, ZERO image downloads on open
   const { data: media = [], isLoading } = useQuery({
@@ -95,6 +98,7 @@ export default function MediaPage() {
     mutationFn: adminApi.deleteMedia,
     onSuccess: () => {
       toast.success(isEn ? 'Image deleted' : 'ছবি মুছে ফেলা হয়েছে');
+      setDeleteTarget(null);
       setActiveItem(null);
       refresh();
     },
@@ -104,6 +108,7 @@ export default function MediaPage() {
     mutationFn: adminApi.bulkDeleteMedia,
     onSuccess: (res) => {
       toast.success(`Deleted ${res.deleted_count} image(s)`);
+      setBulkDeleteOpen(false);
       setSelectedIds([]);
       setSelectMode(false);
       refresh();
@@ -249,13 +254,7 @@ export default function MediaPage() {
   };
 
   const confirmDeleteSingle = (item: MediaItem) => {
-    const used = item.used_in && item.used_in.length > 0;
-    const msg = used
-      ? `"${item.filename}" is currently used in:\n- ${item.used_in!.join('\n- ')}\n\nDelete anyway?`
-      : `Delete "${item.filename}" permanently?`;
-    if (confirm(msg)) {
-      delMut.mutate(item.id);
-    }
+    setDeleteTarget(item);
   };
 
   return (
@@ -425,11 +424,7 @@ export default function MediaPage() {
               variant="destructive"
               size="sm"
               className="rounded-xl"
-              onClick={() => {
-                if (confirm(`Delete ${selectedIds.length} selected image(s)?`)) {
-                  bulkDelMut.mutate(selectedIds);
-                }
-              }}
+              onClick={() => setBulkDeleteOpen(true)}
             >
               <Trash2 className="h-3.5 w-3.5" /> Delete
             </Button>
@@ -483,27 +478,27 @@ export default function MediaPage() {
                       />
                     )}
 
-                    {/* Placeholder Icon by default — loads actual <img> ONLY when user clicks "View" */}
+                    {/* Real lazy-loaded thumbnail with automatic backend proxy fallback */}
                     <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted">
-                      {revealed ? (
-                        broken ? (
-                          <ImageOff className="h-5 w-5 text-muted-foreground" />
-                        ) : (
-                          <img
-                            src={assetUrl(m.url)}
-                            alt={m.alt || m.filename}
-                            width={48}
-                            height={48}
-                            loading="lazy"
-                            decoding="async"
-                            className="h-full w-full object-cover"
-                            onError={() =>
-                              setBrokenIds((prev) => ({ ...prev, [m.id]: true }))
-                            }
-                          />
-                        )
+                      {broken ? (
+                        <ImageOff className="h-5 w-5 text-muted-foreground" />
                       ) : (
-                        <ImageIcon className="h-5 w-5 text-muted-foreground" />
+                        <img
+                          src={proxyFallbackIds[m.id] ? mediaProxyUrl(m.filename) : assetUrl(m.url)}
+                          alt={m.alt || m.filename}
+                          width={48}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                          onError={() => {
+                            if (!proxyFallbackIds[m.id]) {
+                              setProxyFallbackIds((prev) => ({ ...prev, [m.id]: true }));
+                            } else {
+                              setBrokenIds((prev) => ({ ...prev, [m.id]: true }));
+                            }
+                          }}
+                        />
                       )}
                     </div>
 
@@ -591,10 +586,21 @@ export default function MediaPage() {
                 </div>
               ) : (
                 <img
-                  src={assetUrl(activeItem.url)}
+                  src={
+                    proxyFallbackIds[activeItem.id]
+                      ? mediaProxyUrl(activeItem.filename)
+                      : assetUrl(activeItem.url)
+                  }
                   alt={activeItem.alt || activeItem.filename}
                   decoding="async"
                   className="max-h-full max-w-full object-contain"
+                  onError={() => {
+                    if (!proxyFallbackIds[activeItem.id]) {
+                      setProxyFallbackIds((prev) => ({ ...prev, [activeItem.id]: true }));
+                    } else {
+                      setBrokenIds((prev) => ({ ...prev, [activeItem.id]: true }));
+                    }
+                  }}
                 />
               )}
             </div>
@@ -664,7 +670,11 @@ export default function MediaPage() {
                   <Copy className="h-3.5 w-3.5" /> Copy URL
                 </Button>
                 <a
-                  href={assetUrl(activeItem.url)}
+                  href={
+                    proxyFallbackIds[activeItem.id]
+                      ? mediaProxyUrl(activeItem.filename)
+                      : assetUrl(activeItem.url)
+                  }
                   download={activeItem.filename}
                   className="inline-flex h-9 items-center gap-1 rounded-xl border border-border px-3 text-xs font-semibold hover:bg-muted"
                 >
@@ -679,6 +689,93 @@ export default function MediaPage() {
                   <Trash2 className="h-3.5 w-3.5" /> Delete
                 </Button>
               </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* In-app Single Delete Confirmation Modal (replaces native JS confirm) */}
+      {deleteTarget && (
+        <Modal
+          open
+          onClose={() => setDeleteTarget(null)}
+          title={isEn ? 'Delete Image?' : 'ছবিটি মুছে ফেলবেন?'}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {isEn ? (
+                <>
+                  Permanently delete <strong className="font-mono text-foreground">{deleteTarget.filename}</strong>?
+                  This action cannot be undone.
+                </>
+              ) : (
+                <>
+                  <strong className="font-mono text-foreground">{deleteTarget.filename}</strong> স্থায়ীভাবে মুছে ফেলবেন?
+                  এটি ফিরিয়ে আনা যাবে না।
+                </>
+              )}
+            </p>
+            {deleteTarget.used_in && deleteTarget.used_in.length > 0 && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
+                <p className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {isEn ? 'Currently used in:' : 'বর্তমানে ব্যবহৃত হচ্ছে:'}
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 text-muted-foreground">
+                  {deleteTarget.used_in.map((u) => (
+                    <li key={u}>{u}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+                {isEn ? 'Cancel' : 'বাতিল'}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={delMut.isPending}
+                onClick={() => delMut.mutate(deleteTarget.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {delMut.isPending
+                  ? isEn ? 'Deleting...' : 'মুছে ফেলা হচ্ছে...'
+                  : isEn ? 'Delete Permanently' : 'স্থায়ীভাবে মুছুন'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* In-app Bulk Delete Confirmation Modal (replaces native JS confirm) */}
+      {bulkDeleteOpen && (
+        <Modal
+          open
+          onClose={() => setBulkDeleteOpen(false)}
+          title={isEn ? 'Delete Selected Images?' : 'নির্বাচিত ছবিগুলো মুছে ফেলবেন?'}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {isEn
+                ? `Permanently delete ${selectedIds.length} selected image(s)? This cannot be undone.`
+                : `নির্বাচিত ${selectedIds.length}টি ছবি স্থায়ীভাবে মুছে ফেলবেন? এটি ফিরিয়ে আনা যাবে না।`}
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button type="button" variant="outline" onClick={() => setBulkDeleteOpen(false)}>
+                {isEn ? 'Cancel' : 'বাতিল'}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={bulkDelMut.isPending}
+                onClick={() => bulkDelMut.mutate(selectedIds)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {bulkDelMut.isPending
+                  ? isEn ? 'Deleting...' : 'মুছে ফেলা হচ্ছে...'
+                  : isEn ? `Delete (${selectedIds.length})` : `মুছুন (${selectedIds.length})`}
+              </Button>
             </div>
           </div>
         </Modal>

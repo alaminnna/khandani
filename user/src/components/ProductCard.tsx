@@ -16,7 +16,7 @@ export function ProductCard({ product }: { product: Product }) {
   const lang = useLangStore((s) => s.lang);
   const isEn = lang === 'en';
   const v = product.variants[0];
-  const img = v?.image || product.images[0] || '/images/oil-all-variants.webp';
+  const img = product.images[0] || v?.image || '/images/oil-all-variants.webp';
   const alt = product.image_alts?.[img] || `${product.name} ${product.name_bn}`;
   const discount =
     v?.compare_at_bdt && v.compare_at_bdt > v.price_bdt

@@ -8,7 +8,8 @@ import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
 
-export const revalidate = 60;
+export const revalidate = 5;
+export const dynamicParams = true;
 
 export async function generateStaticParams() {
   const products = await getActiveProducts();

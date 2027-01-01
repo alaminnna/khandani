@@ -58,6 +58,7 @@ export interface ProductVariant {
   compare_at_bdt: number | null;
   stock: number;
   sku: string;
+  weight_kg?: number;
   image?: string;
 }
 

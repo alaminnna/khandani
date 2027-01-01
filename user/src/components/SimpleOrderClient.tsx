@@ -565,7 +565,15 @@ export function SimpleOrderClient({
   };
 
   const subtotal = lines.reduce((s, i) => s + i.price_bdt * i.qty, 0);
-  const rawWeightKg = lines.reduce((s, i) => s + estimateVariantWeightKg(i.size) * i.qty, 0);
+  const rawWeightKg = lines.reduce((s, i) => {
+    const prod = products.find((p) => p.id === i.product_id);
+    const vr = prod?.variants.find((v) => v.id === i.variant_id);
+    const unitWeight =
+      typeof vr?.weight_kg === 'number' && vr.weight_kg > 0
+        ? vr.weight_kg
+        : estimateVariantWeightKg(i.size);
+    return s + unitWeight * i.qty;
+  }, 0);
   const activeZoneId: DeliveryZoneId | null = selectedLocation ? selectedLocation.zone : null;
   const quote = activeZoneId ? calculateDeliveryQuote(activeZoneId, rawWeightKg, subtotal) : null;
   const isFree = quote

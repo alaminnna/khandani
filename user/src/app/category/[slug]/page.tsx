@@ -5,7 +5,8 @@ import { getActiveProducts, getCategories, getPublicSettings } from '@/lib/api-s
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 
-export const revalidate = 60;
+export const revalidate = 5;
+export const dynamicParams = true;
 
 export async function generateStaticParams() {
   const categories = await getCategories();

@@ -89,6 +89,55 @@ fn db_err(e: impl std::fmt::Display) -> (StatusCode, Json<Value>) {
     )
 }
 
+/// URL-safe slug: lowercase ASCII, collapse any non-alphanumeric run into a single hyphen, trim edges.
+fn slugify(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_hyphen = true; // trim leading hyphen
+    for ch in input.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_hyphen = false;
+        } else if !prev_hyphen {
+            out.push('-');
+            prev_hyphen = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// Fire-and-forget Next.js on-demand revalidation so storefront reflects create/update/archive immediately.
+fn spawn_next_revalidate(state: &AppState, paths: Vec<String>, tags: Vec<String>) {
+    let url = state.config.next_revalidate_url.trim().to_string();
+    let secret = state.config.next_revalidate_secret.trim().to_string();
+    if url.is_empty() || secret.is_empty() {
+        return;
+    }
+    let client = state.http_client.clone();
+    tokio::spawn(async move {
+        for tag in tags {
+            let _ = client
+                .post(&url)
+                .header("x-revalidate-secret", &secret)
+                .json(&json!({ "tag": tag }))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+        }
+        for path in paths {
+            let _ = client
+                .post(&url)
+                .header("x-revalidate-secret", &secret)
+                .json(&json!({ "path": path }))
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------
 // 1. Auth — POST /api/v1/admin/login (Argon2 + JWT)
 // ---------------------------------------------------------------------------
@@ -383,7 +432,10 @@ async fn sync_product_variants(
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("{}-{}", product_sku, idx + 1));
         let stock = v.stock.unwrap_or(0);
-        let weight_kg = v.weight_kg.unwrap_or(1.0);
+        let weight_kg = v
+            .weight_kg
+            .filter(|w| *w > 0.0)
+            .unwrap_or_else(|| crate::services::delivery::estimate_variant_weight_kg(&size));
 
         sqlx::query(
             "INSERT INTO product_variants (id, product_id, size, price_bdt, compare_at_bdt, stock, sku, weight_kg, image) \
@@ -482,7 +534,10 @@ pub async fn patch_product(
         sqlx::query("UPDATE products SET name_bn = ? WHERE id = ?").bind(name_bn).bind(&id).execute(pool).await.map_err(db_err)?;
     }
     if let Some(slug) = &body.slug {
-        sqlx::query("UPDATE products SET slug = ? WHERE id = ?").bind(slug).bind(&id).execute(pool).await.map_err(db_err)?;
+        let clean_slug = slugify(slug);
+        if !clean_slug.is_empty() {
+            sqlx::query("UPDATE products SET slug = ? WHERE id = ?").bind(&clean_slug).bind(&id).execute(pool).await.map_err(db_err)?;
+        }
     }
     if let Some(sku) = &body.sku {
         sqlx::query("UPDATE products SET sku = ? WHERE id = ?").bind(sku).bind(&id).execute(pool).await.map_err(db_err)?;
@@ -526,6 +581,11 @@ pub async fn patch_product(
     }
 
     state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(
+        &state,
+        vec!["/".into(), "/products".into(), "/order".into()],
+        vec!["bootstrap".into(), "products".into(), "categories".into()],
+    );
     write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "variants": saved_variants.len(), "status": body.status })).await;
     Ok(Json(json!({ "updated": true, "id": id, "variants": saved_variants })))
 }
@@ -561,13 +621,32 @@ pub async fn create_product(
     let name_bn = body.name_bn.unwrap_or_else(|| name.clone());
     let slug = body
         .slug
-        .unwrap_or_else(|| name.to_lowercase().replace(' ', "-"))
-        .trim()
-        .to_string();
+        .as_deref()
+        .map(slugify)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let s = slugify(&name);
+            if s.is_empty() { id.clone() } else { s }
+        });
     let sku = body.sku.unwrap_or_else(|| format!("KF-{}", &id[5..].to_uppercase()));
     let cat_id = body.category_id.unwrap_or_else(|| "cat-oil".to_string());
     let status = body.status.unwrap_or_else(|| "Active".to_string());
-    let images_json = serde_json::to_string(&body.images.unwrap_or_default()).unwrap_or_else(|_| "[]".to_string());
+    let mut imgs = body.images.unwrap_or_default();
+    if imgs.iter().all(|s| s.trim().is_empty()) {
+        // Fallback: promote first variant image to Main Product Image so images chosen at create persist
+        if let Some(first_var_img) = body
+            .variants
+            .as_ref()
+            .and_then(|vs| {
+                vs.iter()
+                    .filter_map(|v| v.image.as_deref())
+                    .find(|s| !s.trim().is_empty())
+            })
+        {
+            imgs = vec![first_var_img.trim().to_string()];
+        }
+    }
+    let images_json = serde_json::to_string(&imgs).unwrap_or_else(|_| "[]".to_string());
     let base_price = body
         .variants
         .as_ref()
@@ -605,8 +684,13 @@ pub async fn create_product(
     };
 
     state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(
+        &state,
+        vec!["/".into(), "/products".into(), "/order".into(), format!("/products/{slug}")],
+        vec!["bootstrap".into(), "products".into(), "categories".into()],
+    );
     write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name, "variants": saved_variants.len() })).await;
-    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "base_price_bdt": base_price, "variants": saved_variants })))
+    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "base_price_bdt": base_price, "images": imgs, "variants": saved_variants })))
 }
 
 pub async fn delete_product(
@@ -642,6 +726,11 @@ pub async fn delete_product(
     let _ = sqlx::query("DELETE FROM product_variants WHERE product_id = ?").bind(&id).execute(pool).await;
     sqlx::query("DELETE FROM products WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
     state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(
+        &state,
+        vec!["/".into(), "/products".into(), "/order".into()],
+        vec!["bootstrap".into(), "products".into(), "categories".into()],
+    );
     write_audit(pool, &claims, "delete", &format!("products/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true })))
 }
@@ -1245,7 +1334,12 @@ pub async fn get_orders(
     .map_err(db_err)?;
 
     let item_rows = sqlx::query_as::<_, (String, String, String, String, i32, i32, i32)>(
-        "SELECT order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt FROM order_items",
+        "SELECT oi.order_id, \
+         COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name), \
+         oi.size, oi.sku, oi.qty, oi.unit_price_bdt, oi.line_total_bdt \
+         FROM order_items oi \
+         LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
+         LEFT JOIN products p ON p.id = pv.product_id",
     )
     .fetch_all(pool)
     .await
@@ -1352,7 +1446,12 @@ pub async fn get_order_by_id(
     };
 
     let item_rows = sqlx::query_as::<_, (String, String, String, i32, i32, i32)>(
-        "SELECT product_name, size, sku, qty, unit_price_bdt, line_total_bdt FROM order_items WHERE order_id = ?",
+        "SELECT COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name), \
+         oi.size, oi.sku, oi.qty, oi.unit_price_bdt, oi.line_total_bdt \
+         FROM order_items oi \
+         LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
+         LEFT JOIN products p ON p.id = pv.product_id \
+         WHERE oi.order_id = ?",
     )
     .bind(&oid)
     .fetch_all(pool)
@@ -1433,6 +1532,65 @@ pub async fn confirm_order(
     Ok(Json(json!({ "id": id, "status": "confirmed" })))
 }
 
+async fn update_order_status_tx(
+    pool: &MySqlPool,
+    id_or_number: &str,
+    new_status: &str,
+) -> Result<(String, bool), (StatusCode, Json<Value>)> {
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT id, status FROM orders WHERE id = ? OR order_number = ? LIMIT 1 FOR UPDATE",
+    )
+    .bind(id_or_number)
+    .bind(id_or_number)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some((order_id, prev_status)) = row else {
+        let _ = tx.rollback().await;
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Order not found" } })),
+        ));
+    };
+
+    let prev = prev_status.to_lowercase();
+    let was_stock_deducted = prev != "cancelled" && prev != "returned";
+    let should_restore = was_stock_deducted && (new_status == "cancelled" || new_status == "returned");
+
+    if should_restore {
+        let items: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT variant_id, qty FROM order_items WHERE order_id = ?",
+        )
+        .bind(&order_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        for (vid, qty) in items {
+            if qty > 0 && !vid.is_empty() {
+                sqlx::query("UPDATE product_variants SET stock = stock + ? WHERE id = ?")
+                    .bind(qty)
+                    .bind(&vid)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+            }
+        }
+    }
+
+    sqlx::query("UPDATE orders SET status = ? WHERE id = ?")
+        .bind(new_status)
+        .bind(&order_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+    tx.commit().await.map_err(db_err)?;
+    Ok((order_id, should_restore))
+}
+
 pub async fn cancel_order(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -1440,14 +1598,19 @@ pub async fn cancel_order(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    sqlx::query("UPDATE orders SET status = 'cancelled' WHERE id = ? OR order_number = ?")
-        .bind(&id)
-        .bind(&id)
-        .execute(pool)
-        .await
-        .map_err(db_err)?;
-    write_audit(pool, &claims, "cancel", &format!("orders/{id}"), json!({})).await;
-    Ok(Json(json!({ "id": id, "status": "cancelled" })))
+    let (_oid, stock_restored) = update_order_status_tx(pool, &id, "cancelled").await?;
+    if stock_restored {
+        state.invalidate_bootstrap_cache().await;
+    }
+    write_audit(
+        pool,
+        &claims,
+        "cancel",
+        &format!("orders/{id}"),
+        json!({ "stock_restored": stock_restored }),
+    )
+    .await;
+    Ok(Json(json!({ "id": id, "status": "cancelled", "stock_restored": stock_restored })))
 }
 
 pub async fn set_order_status(
@@ -1466,15 +1629,19 @@ pub async fn set_order_status(
             Json(json!({ "error": { "code": "INVALID_STATUS", "message": "Invalid order status" } })),
         ));
     }
-    sqlx::query("UPDATE orders SET status = ? WHERE id = ? OR order_number = ?")
-        .bind(&st)
-        .bind(&id)
-        .bind(&id)
-        .execute(pool)
-        .await
-        .map_err(db_err)?;
-    write_audit(pool, &claims, "status", &format!("orders/{id}"), json!({ "status": st })).await;
-    Ok(Json(json!({ "id": id, "status": st })))
+    let (_oid, stock_restored) = update_order_status_tx(pool, &id, &st).await?;
+    if stock_restored {
+        state.invalidate_bootstrap_cache().await;
+    }
+    write_audit(
+        pool,
+        &claims,
+        "status",
+        &format!("orders/{id}"),
+        json!({ "status": st, "stock_restored": stock_restored }),
+    )
+    .await;
+    Ok(Json(json!({ "id": id, "status": st, "stock_restored": stock_restored })))
 }
 
 // ---------------------------------------------------------------------------
@@ -2304,10 +2471,19 @@ pub async fn upload_media(
         .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
 
     let id = format!("media-{}", uuid::Uuid::new_v4().simple());
-    let public_url = crate::services::media::build_b2_public_url(
-        &state.config.b2_public_cdn_base,
-        &remote_path,
-    );
+    let cdn_base = state.config.b2_public_cdn_base.trim();
+    let public_url = if cdn_base.is_empty() || cdn_base.contains("backblazeb2.com") {
+        let origin = state
+            .config
+            .server_urls
+            .first()
+            .map(|s| s.trim_end_matches('/').to_string())
+            .filter(|s| !s.is_empty() && !s.contains("localhost") && !s.contains("127.0.0.1"))
+            .unwrap_or_else(|| "https://khandani.onrender.com".to_string());
+        format!("{origin}/api/v1/media/{safe_name}")
+    } else {
+        crate::services::media::build_b2_public_url(cdn_base, &remote_path)
+    };
     sqlx::query(
         "INSERT INTO media (id, filename, url, size_bytes, width, height, mime_type, alt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )

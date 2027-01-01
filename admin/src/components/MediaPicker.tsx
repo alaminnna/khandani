@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
-import { assetUrl, cn } from '@/lib/utils';
+import { assetUrl, cn, mediaProxyUrl } from '@/lib/utils';
 import { useIsEn } from '@/stores/langStore';
 import type { MediaItem } from '@/types/api';
 import { Button } from '@/components/ui/button';
@@ -70,10 +70,12 @@ export function MediaPicker({
   const [uploading, setUploading] = useState(false);
   const [previewSelected, setPreviewSelected] = useState(false);
   const [brokenSelected, setBrokenSelected] = useState(false);
+  const [proxyFallbackSelected, setProxyFallbackSelected] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+  const [proxyFallbackIds, setProxyFallbackIds] = useState<Record<string, boolean>>({});
 
   // Metadata-only fetch — NO polling, NO background refetch
   const { data: media = [], isLoading } = useQuery({
@@ -196,26 +198,32 @@ export function MediaPicker({
           compact ? 'p-1.5' : 'p-2'
         )}
       >
-        {/* Thumbnail slot — icon placeholder until explicit "View" click */}
+        {/* Real lazy-loaded thumbnail with automatic backend proxy fallback */}
         <div
           className={cn(
             'flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted',
             compact ? 'h-9 w-9' : 'h-10 w-10'
           )}
         >
-          {value && previewSelected ? (
+          {value ? (
             brokenSelected ? (
               <ImageOff className="h-4 w-4 text-muted-foreground" />
             ) : (
               <img
-                src={assetUrl(value)}
+                src={proxyFallbackSelected ? mediaProxyUrl(value) : assetUrl(value)}
                 alt={displayName || label || 'Preview'}
                 width={40}
                 height={40}
                 loading="lazy"
                 decoding="async"
                 className="h-full w-full object-cover"
-                onError={() => setBrokenSelected(true)}
+                onError={() => {
+                  if (!proxyFallbackSelected) {
+                    setProxyFallbackSelected(true);
+                  } else {
+                    setBrokenSelected(true);
+                  }
+                }}
               />
             )
           ) : (
@@ -399,25 +407,25 @@ export function MediaPicker({
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
-                          {revealed ? (
-                            broken ? (
-                              <ImageOff className="h-4 w-4 text-muted-foreground" />
-                            ) : (
-                              <img
-                                src={assetUrl(m.url)}
-                                alt={m.alt || m.filename}
-                                width={40}
-                                height={40}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover"
-                                onError={() =>
-                                  setBrokenIds((prev) => ({ ...prev, [m.id]: true }))
-                                }
-                              />
-                            )
+                          {broken ? (
+                            <ImageOff className="h-4 w-4 text-muted-foreground" />
                           ) : (
-                            <ImageIcon className="h-4 w-4 text-muted-foreground" />
+                            <img
+                              src={proxyFallbackIds[m.id] ? mediaProxyUrl(m.filename) : assetUrl(m.url)}
+                              alt={m.alt || m.filename}
+                              width={40}
+                              height={40}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                              onError={() => {
+                                if (!proxyFallbackIds[m.id]) {
+                                  setProxyFallbackIds((prev) => ({ ...prev, [m.id]: true }));
+                                } else {
+                                  setBrokenIds((prev) => ({ ...prev, [m.id]: true }));
+                                }
+                              }}
+                            />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">

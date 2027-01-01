@@ -61,12 +61,19 @@ export default function ProductEditPage() {
   }, [id, isNew, products]);
 
   const saveMut = useMutation({
-    mutationFn: (payload: Partial<Product>) =>
-      isNew ? adminApi.createProduct(payload) : adminApi.updateProduct(id!, payload),
-    onSuccess: () => {
+    mutationFn: (payload: Partial<Product>) => {
+      const normalized = { ...payload };
+      if (!normalized.images?.length) {
+        const firstVarImg = normalized.variants?.find((v) => v.image)?.image;
+        if (firstVarImg) normalized.images = [firstVarImg];
+      }
+      return isNew ? adminApi.createProduct(normalized) : adminApi.updateProduct(id!, normalized);
+    },
+    onSuccess: async () => {
       toast.success(isNew ? 'Product created' : 'Product saved');
       setDirty(false);
-      qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await qc.refetchQueries({ queryKey: ['admin-products'] });
       if (isNew) navigate('/products');
     },
     onError: (err) => {

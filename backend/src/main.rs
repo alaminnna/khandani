@@ -44,7 +44,7 @@ async fn public_cache_headers(
         if is_public_read && !res.headers().contains_key(axum::http::header::CACHE_CONTROL) {
             res.headers_mut().insert(
                 axum::http::header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=15, s-maxage=60, stale-while-revalidate=300"),
+                HeaderValue::from_static("public, max-age=0, s-maxage=5, must-revalidate"),
             );
         }
     }
