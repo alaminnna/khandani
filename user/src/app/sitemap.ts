@@ -1,7 +1,8 @@
 import type { MetadataRoute } from 'next';
 import { getActiveProducts, getCategories, getPublicSettings } from '@/lib/api-server';
 
-export const revalidate = 300;
+export const runtime = 'edge';
+export const revalidate = 60;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [settings, products, categories] = await Promise.all([

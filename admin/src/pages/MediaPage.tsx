@@ -82,36 +82,45 @@ export default function MediaPage() {
     refetchOnReconnect: false,
   });
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ['admin-media'] });
+  const refresh = async () => {
+    await qc.invalidateQueries({ queryKey: ['admin-media'] });
+    await qc.refetchQueries({ queryKey: ['admin-media'] });
+  };
 
   const altMut = useMutation({
     mutationFn: ({ id, alt }: { id: string; alt: string }) =>
       adminApi.updateMediaAlt(id, alt),
-    onSuccess: (updated) => {
+    onSuccess: async (updated) => {
       toast.success(isEn ? 'Alt text saved' : 'Alt text সংরক্ষিত হয়েছে');
       setActiveItem((cur) => (cur ? { ...cur, alt: updated.alt } : null));
-      refresh();
+      await refresh();
     },
   });
 
   const delMut = useMutation({
     mutationFn: adminApi.deleteMedia,
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success(isEn ? 'Image deleted' : 'ছবি মুছে ফেলা হয়েছে');
       setDeleteTarget(null);
       setActiveItem(null);
-      refresh();
+      await refresh();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : (isEn ? 'Failed to delete image' : 'ছবি মোছা যায়নি'));
     },
   });
 
   const bulkDelMut = useMutation({
     mutationFn: adminApi.bulkDeleteMedia,
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       toast.success(`Deleted ${res.deleted_count} image(s)`);
       setBulkDeleteOpen(false);
       setSelectedIds([]);
       setSelectMode(false);
-      refresh();
+      await refresh();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : (isEn ? 'Bulk delete failed' : 'একসাথে মোছা যায়নি'));
     },
   });
 
@@ -120,16 +129,16 @@ export default function MediaPage() {
   const storagePct = Math.min(100, (totalBytes / B2_FREE_STORAGE_BYTES) * 100);
 
   const filteredMedia = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return media.filter((m) => {
       const ext = getFileExt(m.filename);
       if (typeFilter === 'jpg' && ext !== 'jpg' && ext !== 'jpeg') return false;
       if (typeFilter === 'png' && ext !== 'png') return false;
       if (typeFilter === 'webp' && ext !== 'webp') return false;
       if (typeFilter === 'svg' && ext !== 'svg') return false;
-      if (q) {
+      if (tokens.length > 0) {
         const hay = `${m.filename} ${m.alt || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!tokens.every((t) => hay.includes(t))) return false;
       }
       return true;
     });

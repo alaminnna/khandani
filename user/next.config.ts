@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
       { protocol: 'https', hostname: 'cdn.khandanifood.bd' },
       { protocol: 'https', hostname: 'admin.khandanifood.com' },
       { protocol: 'https', hostname: 'api.khandanifood.com' },
+      { protocol: 'https', hostname: 'khandani.onrender.com' },
     ],
   },
   async redirects() {

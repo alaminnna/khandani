@@ -31,7 +31,9 @@ const EMPTY_PRODUCT: Partial<Product> = {
   new_arrival: false,
   status: 'Active',
   images: [],
-  variants: [{ id: 'tmp-1', product_id: '', size: '1L', price_bdt: 300, compare_at_bdt: null, stock: 50, sku: 'SKU-NEW-1' }],
+  seo_title: '',
+  seo_description: '',
+  variants: [{ id: 'tmp-1', product_id: '', size: '1L', price_bdt: 300, compare_at_bdt: null, stock: 50, sku: 'SKU-NEW-1', weight_kg: 1.02 }],
 };
 
 export default function ProductsPage() {
@@ -55,6 +57,16 @@ export default function ProductsPage() {
     queryFn: adminApi.getCategories,
   });
 
+  const refreshProductCaches = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['admin-products'] }),
+      qc.invalidateQueries({ queryKey: ['admin-dashboard'] }),
+      qc.invalidateQueries({ queryKey: ['admin-inventory'] }),
+      qc.invalidateQueries({ queryKey: ['admin-categories'] }),
+    ]);
+    await qc.refetchQueries({ queryKey: ['admin-products'] });
+  };
+
   const saveMut = useMutation({
     mutationFn: (payload: Partial<Product>) => {
       const normalized = { ...payload };
@@ -69,8 +81,10 @@ export default function ProductsPage() {
     onSuccess: async () => {
       toast.success(isNew ? 'Product created' : 'Product updated');
       setEditing(null);
-      await qc.invalidateQueries({ queryKey: ['admin-products'] });
-      await qc.refetchQueries({ queryKey: ['admin-products'] });
+      await refreshProductCaches();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to save product');
     },
   });
 
@@ -79,8 +93,7 @@ export default function ProductsPage() {
       adminApi.updateProduct(id, { status: nextStatus }),
     onSuccess: async (_res, vars) => {
       toast.success(vars.nextStatus === 'Archived' ? 'Product archived' : 'Product restored');
-      await qc.invalidateQueries({ queryKey: ['admin-products'] });
-      await qc.refetchQueries({ queryKey: ['admin-products'] });
+      await refreshProductCaches();
     },
   });
 
@@ -90,8 +103,7 @@ export default function ProductsPage() {
       toast.success('Product permanently deleted');
       setDeleteTarget(null);
       setDeleteConfirmName('');
-      await qc.invalidateQueries({ queryKey: ['admin-products'] });
-      await qc.refetchQueries({ queryKey: ['admin-products'] });
+      await refreshProductCaches();
     },
     onError: (err) => {
       toast.error(
@@ -425,12 +437,40 @@ export default function ProductsPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Description (EN)</Label>
-              <Textarea
-                value={editing.description_en || ''}
-                onChange={(e) => setEditing({ ...editing, description_en: e.target.value })}
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Description (BN)</Label>
+                <Textarea
+                  value={editing.description_bn || ''}
+                  onChange={(e) => setEditing({ ...editing, description_bn: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Description (EN)</Label>
+                <Textarea
+                  value={editing.description_en || ''}
+                  onChange={(e) => setEditing({ ...editing, description_en: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>SEO Title</Label>
+                <Input
+                  placeholder="Optional custom meta title"
+                  value={editing.seo_title || ''}
+                  onChange={(e) => setEditing({ ...editing, seo_title: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>SEO Description</Label>
+                <Input
+                  placeholder="Optional custom meta description"
+                  value={editing.seo_description || ''}
+                  onChange={(e) => setEditing({ ...editing, seo_description: e.target.value })}
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-5 text-sm">
@@ -468,7 +508,7 @@ export default function ProductsPage() {
             {/* Variants Editor */}
             <div className="space-y-2 border-t border-border pt-4">
               <div className="flex items-center justify-between">
-                <Label>Variants (Size / Price / Compare-at / Stock / SKU)</Label>
+                <Label>Variants (Size / Price / Compare-at / Stock / Weight kg / SKU)</Label>
                 <Button
                   type="button"
                   variant="outline"
@@ -486,6 +526,7 @@ export default function ProductsPage() {
                           compare_at_bdt: null,
                           stock: 0,
                           sku: '',
+                          weight_kg: 1,
                         },
                       ],
                     })
@@ -497,39 +538,69 @@ export default function ProductsPage() {
               <div className="space-y-2.5">
                 {(editing.variants || []).map((v, idx) => (
                   <div key={v.id} className="rounded-xl border border-border bg-muted/30 p-2.5 space-y-2">
-                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
-                      <Input
-                        placeholder="Size"
-                        value={v.size}
-                        onChange={(e) => updateVariant(idx, { size: e.target.value })}
-                      />
-                      <Input
-                        type="number"
-                        placeholder="Price"
-                        value={v.price_bdt}
-                        onChange={(e) => updateVariant(idx, { price_bdt: Number(e.target.value) })}
-                      />
-                      <Input
-                        type="number"
-                        placeholder="Compare"
-                        value={v.compare_at_bdt ?? ''}
-                        onChange={(e) =>
-                          updateVariant(idx, {
-                            compare_at_bdt: e.target.value ? Number(e.target.value) : null,
-                          })
-                        }
-                      />
-                      <Input
-                        type="number"
-                        placeholder="Stock"
-                        value={v.stock}
-                        onChange={(e) => updateVariant(idx, { stock: Number(e.target.value) })}
-                      />
-                      <Input
-                        placeholder="SKU"
-                        value={v.sku}
-                        onChange={(e) => updateVariant(idx, { sku: e.target.value })}
-                      />
+                    <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 items-end">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">Size</span>
+                        <Input
+                          placeholder="1L"
+                          value={v.size}
+                          onChange={(e) => updateVariant(idx, { size: e.target.value })}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">Price (৳)</span>
+                        <Input
+                          type="number"
+                          placeholder="Price"
+                          value={v.price_bdt}
+                          onChange={(e) => updateVariant(idx, { price_bdt: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">Compare (৳)</span>
+                        <Input
+                          type="number"
+                          placeholder="Compare"
+                          value={v.compare_at_bdt ?? ''}
+                          onChange={(e) =>
+                            updateVariant(idx, {
+                              compare_at_bdt: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">Stock</span>
+                        <Input
+                          type="number"
+                          placeholder="Stock"
+                          value={v.stock}
+                          onChange={(e) => updateVariant(idx, { stock: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">Weight (kg)</span>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="0.56"
+                          value={v.weight_kg ?? ''}
+                          onChange={(e) =>
+                            updateVariant(idx, {
+                              weight_kg: e.target.value ? Number(e.target.value) : undefined,
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-medium text-muted-foreground">SKU</span>
+                        <Input
+                          placeholder="SKU"
+                          value={v.sku}
+                          onChange={(e) => updateVariant(idx, { sku: e.target.value })}
+                        />
+                      </div>
                       <div className="flex justify-end">
                         <Button
                           type="button"

@@ -103,7 +103,8 @@ export async function getActiveProducts(params?: {
     const tokens = params.search.toLowerCase().trim().split(/\s+/).filter(Boolean);
     if (tokens.length > 0) {
       list = list.filter((p) => {
-        const hay = `${p.name} ${p.name_bn} ${p.sku} ${p.slug} ${p.category} ${p.description_bn} ${p.description_en}`.toLowerCase();
+        const variantHay = (p.variants || []).map((v) => `${v.sku || ''} ${v.size || ''}`).join(' ');
+        const hay = `${p.name} ${p.name_bn} ${p.sku} ${p.slug} ${p.category} ${p.description_bn} ${p.description_en} ${variantHay}`.toLowerCase();
         return tokens.every((t) => hay.includes(t));
       });
     }

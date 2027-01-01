@@ -5,13 +5,9 @@ import { getActiveProducts, getCategories, getPublicSettings } from '@/lib/api-s
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 
+export const runtime = 'edge';
 export const revalidate = 5;
 export const dynamicParams = true;
-
-export async function generateStaticParams() {
-  const categories = await getCategories();
-  return categories.map((c) => ({ slug: c.slug }));
-}
 
 export async function generateMetadata({
   params,

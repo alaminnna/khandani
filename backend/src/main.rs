@@ -98,12 +98,17 @@ async fn main() {
         .collect();
 
     let cors = if origins.is_empty() {
-        CorsLayer::new().allow_origin(Any).allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PATCH,
-            Method::DELETE,
-        ])
+        CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PUT,
+                Method::PATCH,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers(Any)
     } else {
         CorsLayer::new()
             .allow_origin(origins)

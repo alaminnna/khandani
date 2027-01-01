@@ -4,6 +4,7 @@ import { HeroMorph } from '@/components/HeroMorph';
 import { HomeSectionsClient } from '@/components/HomeSectionsClient';
 import { JsonLd } from '@/components/JsonLd';
 
+export const runtime = 'edge';
 export const revalidate = 5;
 
 export const metadata: Metadata = {

@@ -11,6 +11,7 @@ export function formatBdt(amount: number): string {
 
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-BD', {
+    timeZone: 'Asia/Dhaka',
     day: 'numeric',
     month: 'short',
     year: 'numeric',

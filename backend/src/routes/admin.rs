@@ -133,22 +133,36 @@ fn spawn_next_revalidate(state: &AppState, paths: Vec<String>, tags: Vec<String>
     let client = state.http_client.clone();
     tokio::spawn(async move {
         for tag in tags {
-            let _ = client
+            match client
                 .post(&url)
                 .header("x-revalidate-secret", &secret)
                 .json(&json!({ "tag": tag }))
                 .timeout(std::time::Duration::from_secs(5))
                 .send()
-                .await;
+                .await
+            {
+                Ok(res) if !res.status().is_success() => {
+                    tracing::warn!("revalidate tag failed ({}): {}", res.status(), tag);
+                }
+                Err(e) => tracing::warn!("revalidate tag error ({}): {}", tag, e),
+                _ => {}
+            }
         }
         for path in paths {
-            let _ = client
+            match client
                 .post(&url)
                 .header("x-revalidate-secret", &secret)
                 .json(&json!({ "path": path }))
                 .timeout(std::time::Duration::from_secs(5))
                 .send()
-                .await;
+                .await
+            {
+                Ok(res) if !res.status().is_success() => {
+                    tracing::warn!("revalidate path failed ({}): {}", res.status(), path);
+                }
+                Err(e) => tracing::warn!("revalidate path error ({}): {}", path, e),
+                _ => {}
+            }
         }
     });
 }
@@ -332,6 +346,8 @@ struct AdminProductRow {
     new_arrival: bool,
     status: String,
     images_raw: String,
+    seo_title: Option<String>,
+    seo_description: Option<String>,
     created_at: String,
 }
 
@@ -345,6 +361,7 @@ pub async fn list_products(
         "SELECT p.id, p.name, p.name_bn, p.slug, p.sku, c.name AS cat_name, c.slug AS cat_slug, \
          p.description_en, p.description_bn, p.base_price_bdt, p.compare_at_price_bdt, \
          p.unit, p.featured, p.new_arrival, p.status, CAST(p.images_json AS CHAR) AS images_raw, \
+         p.seo_title, p.seo_description, \
          CAST(p.created_at AS CHAR) AS created_at \
          FROM products p LEFT JOIN categories c ON c.id = p.category_id \
          ORDER BY p.created_at DESC",
@@ -353,8 +370,8 @@ pub async fn list_products(
     .await
     .map_err(db_err)?;
 
-    let var_rows = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>)>(
-        "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image FROM product_variants ORDER BY price_bdt ASC",
+    let var_rows = sqlx::query_as::<_, (String, String, String, i32, Option<i32>, i32, String, Option<String>, f64)>(
+        "SELECT id, product_id, size, price_bdt, compare_at_bdt, stock, sku, image, CAST(weight_kg AS DOUBLE) FROM product_variants ORDER BY price_bdt ASC",
     )
     .fetch_all(pool)
     .await
@@ -367,7 +384,12 @@ pub async fn list_products(
             let variants: Vec<Value> = var_rows
                 .iter()
                 .filter(|v| v.1 == r.id)
-                .map(|(vid, pid, size, price_bdt, cmp, stock, vsku, img)| {
+                .map(|(vid, pid, size, price_bdt, cmp, stock, vsku, img, w_kg)| {
+                    let effective_weight = if *w_kg > 0.0 {
+                        *w_kg
+                    } else {
+                        crate::services::delivery::estimate_variant_weight_kg(size)
+                    };
                     json!({
                         "id": vid,
                         "product_id": pid,
@@ -377,6 +399,7 @@ pub async fn list_products(
                         "stock": stock,
                         "sku": vsku,
                         "image": img,
+                        "weight_kg": effective_weight,
                     })
                 })
                 .collect();
@@ -400,8 +423,8 @@ pub async fn list_products(
                 "images": images,
                 "variants": variants,
                 "tags": [],
-                "seo_title": "",
-                "seo_description": "",
+                "seo_title": r.seo_title.unwrap_or_default(),
+                "seo_description": r.seo_description.unwrap_or_default(),
                 "created_at": r.created_at,
             })
         })
@@ -532,6 +555,8 @@ pub struct ProductPatch {
     pub new_arrival: Option<bool>,
     pub status: Option<String>,
     pub images: Option<Vec<String>>,
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
     pub variants: Option<Vec<VariantInput>>,
 }
 
@@ -590,6 +615,12 @@ pub async fn patch_product(
         let images_json = serde_json::to_string(imgs).unwrap_or_else(|_| "[]".to_string());
         sqlx::query("UPDATE products SET images_json = ? WHERE id = ?").bind(&images_json).bind(&id).execute(pool).await.map_err(db_err)?;
     }
+    if let Some(seo_title) = &body.seo_title {
+        sqlx::query("UPDATE products SET seo_title = ? WHERE id = ?").bind(seo_title.trim()).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(seo_desc) = &body.seo_description {
+        sqlx::query("UPDATE products SET seo_description = ? WHERE id = ?").bind(seo_desc.trim()).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
 
     let mut saved_variants = Vec::new();
     if let Some(variants) = &body.variants {
@@ -597,12 +628,29 @@ pub async fn patch_product(
         saved_variants = sync_product_variants(pool, &id, &p_sku, variants).await?;
     }
 
+    let meta_slugs: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.slug, c.slug FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ? LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let mut paths = vec!["/".into(), "/products".into(), "/order".into(), "/sitemap.xml".into()];
+    let mut tags = vec!["bootstrap".into(), "products".into(), "categories".into()];
+    if let Some((p_slug, c_slug)) = meta_slugs {
+        paths.push(format!("/products/{p_slug}"));
+        tags.push(format!("product-{p_slug}"));
+        if let Some(cs) = c_slug {
+            if !cs.is_empty() {
+                paths.push(format!("/category/{cs}"));
+            }
+        }
+    }
+
     state.invalidate_bootstrap_cache().await;
-    spawn_next_revalidate(
-        &state,
-        vec!["/".into(), "/products".into(), "/order".into()],
-        vec!["bootstrap".into(), "products".into(), "categories".into()],
-    );
+    spawn_next_revalidate(&state, paths, tags);
     write_audit(pool, &claims, "update", &format!("products/{id}"), json!({ "variants": saved_variants.len(), "status": body.status })).await;
     Ok(Json(json!({ "updated": true, "id": id, "variants": saved_variants })))
 }
@@ -623,6 +671,8 @@ pub struct CreateProductInput {
     pub new_arrival: Option<bool>,
     pub status: Option<String>,
     pub images: Option<Vec<String>>,
+    pub seo_title: Option<String>,
+    pub seo_description: Option<String>,
     pub variants: Option<Vec<VariantInput>>,
 }
 
@@ -648,6 +698,8 @@ pub async fn create_product(
     let sku = body.sku.unwrap_or_else(|| format!("KF-{}", &id[5..].to_uppercase()));
     let cat_id = body.category_id.unwrap_or_else(|| "cat-oil".to_string());
     let status = body.status.unwrap_or_else(|| "Active".to_string());
+    let seo_title = body.seo_title.unwrap_or_default().trim().to_string();
+    let seo_description = body.seo_description.unwrap_or_default().trim().to_string();
     let mut imgs = body.images.unwrap_or_default();
     if imgs.iter().all(|s| s.trim().is_empty()) {
         // Fallback: promote first variant image to Main Product Image so images chosen at create persist
@@ -672,8 +724,8 @@ pub async fn create_product(
         .unwrap_or(0);
 
     sqlx::query(
-        "INSERT INTO products (id, name, name_bn, slug, sku, category_id, description_en, description_bn, base_price_bdt, compare_at_price_bdt, unit, featured, new_arrival, status, images_json) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO products (id, name, name_bn, slug, sku, category_id, description_en, description_bn, base_price_bdt, compare_at_price_bdt, unit, featured, new_arrival, status, images_json, seo_title, seo_description) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&name)
@@ -690,6 +742,8 @@ pub async fn create_product(
     .bind(body.new_arrival.unwrap_or(false))
     .bind(&status)
     .bind(&images_json)
+    .bind(&seo_title)
+    .bind(&seo_description)
     .execute(pool)
     .await
     .map_err(db_err)?;
@@ -700,14 +754,29 @@ pub async fn create_product(
         Vec::new()
     };
 
+    let cat_slug: Option<String> = sqlx::query_scalar("SELECT slug FROM categories WHERE id = ? LIMIT 1")
+        .bind(&cat_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+    let mut paths = vec!["/".into(), "/products".into(), "/order".into(), "/sitemap.xml".into(), format!("/products/{slug}")];
+    let tags = vec!["bootstrap".into(), "products".into(), "categories".into(), format!("product-{slug}")];
+    if let Some(cs) = cat_slug {
+        if !cs.is_empty() {
+            paths.push(format!("/category/{cs}"));
+        }
+    }
+
     state.invalidate_bootstrap_cache().await;
-    spawn_next_revalidate(
-        &state,
-        vec!["/".into(), "/products".into(), "/order".into(), format!("/products/{slug}")],
-        vec!["bootstrap".into(), "products".into(), "categories".into()],
-    );
+    spawn_next_revalidate(&state, paths, tags);
     write_audit(pool, &claims, "create", &format!("products/{id}"), json!({ "name": name, "variants": saved_variants.len() })).await;
-    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status, "base_price_bdt": base_price, "images": imgs, "variants": saved_variants })))
+    Ok(Json(json!({
+        "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku, "status": status,
+        "base_price_bdt": base_price, "images": imgs, "seo_title": seo_title, "seo_description": seo_description,
+        "variants": saved_variants
+    })))
 }
 
 pub async fn delete_product(
@@ -740,14 +809,32 @@ pub async fn delete_product(
         ));
     }
 
+    let meta_slugs: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.slug, c.slug FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ? LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
     let _ = sqlx::query("DELETE FROM product_variants WHERE product_id = ?").bind(&id).execute(pool).await;
     sqlx::query("DELETE FROM products WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+
+    let mut paths = vec!["/".into(), "/products".into(), "/order".into(), "/sitemap.xml".into()];
+    let mut tags = vec!["bootstrap".into(), "products".into(), "categories".into()];
+    if let Some((p_slug, c_slug)) = meta_slugs {
+        paths.push(format!("/products/{p_slug}"));
+        tags.push(format!("product-{p_slug}"));
+        if let Some(cs) = c_slug {
+            if !cs.is_empty() {
+                paths.push(format!("/category/{cs}"));
+            }
+        }
+    }
+
     state.invalidate_bootstrap_cache().await;
-    spawn_next_revalidate(
-        &state,
-        vec!["/".into(), "/products".into(), "/order".into()],
-        vec!["bootstrap".into(), "products".into(), "categories".into()],
-    );
+    spawn_next_revalidate(&state, paths, tags);
     write_audit(pool, &claims, "delete", &format!("products/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true })))
 }

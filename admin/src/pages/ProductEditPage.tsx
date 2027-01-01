@@ -26,7 +26,7 @@ const EMPTY_PRODUCT: Partial<Product> = {
   seo_title: '',
   seo_description: '',
   variants: [
-    { id: 'tmp-1', product_id: '', size: '1L', price_bdt: 300, compare_at_bdt: null, stock: 50, sku: 'SKU-NEW-1' },
+    { id: 'tmp-1', product_id: '', size: '1L', price_bdt: 300, compare_at_bdt: null, stock: 50, sku: 'SKU-NEW-1', weight_kg: 1.02 },
   ],
 };
 
@@ -72,7 +72,12 @@ export default function ProductEditPage() {
     onSuccess: async () => {
       toast.success(isNew ? 'Product created' : 'Product saved');
       setDirty(false);
-      await qc.invalidateQueries({ queryKey: ['admin-products'] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin-products'] }),
+        qc.invalidateQueries({ queryKey: ['admin-dashboard'] }),
+        qc.invalidateQueries({ queryKey: ['admin-inventory'] }),
+        qc.invalidateQueries({ queryKey: ['admin-categories'] }),
+      ]);
       await qc.refetchQueries({ queryKey: ['admin-products'] });
       if (isNew) navigate('/products');
     },
@@ -187,7 +192,7 @@ export default function ProductEditPage() {
 
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold">Variants (Price / Compare / Stock / SKU)</h2>
+              <h2 className="text-sm font-bold">Variants (Price / Compare / Stock / Weight kg / SKU)</h2>
               <Button
                 type="button"
                 variant="outline"
@@ -204,6 +209,7 @@ export default function ProductEditPage() {
                         compare_at_bdt: null,
                         stock: 0,
                         sku: '',
+                        weight_kg: 1,
                       },
                     ],
                   })
@@ -214,39 +220,69 @@ export default function ProductEditPage() {
             </div>
             <div className="space-y-2.5">
               {(form.variants || []).map((v, idx) => (
-                <div key={v.id || idx} className="grid grid-cols-2 sm:grid-cols-6 gap-2 rounded-xl border border-border p-3">
-                  <Input
-                    placeholder="Size (1L)"
-                    value={v.size}
-                    onChange={(e) => updateVariant(idx, { size: e.target.value })}
-                  />
-                  <Input
-                    type="number"
-                    placeholder="Price ৳"
-                    value={v.price_bdt}
-                    onChange={(e) => updateVariant(idx, { price_bdt: Number(e.target.value) })}
-                  />
-                  <Input
-                    type="number"
-                    placeholder="Compare ৳"
-                    value={v.compare_at_bdt ?? ''}
-                    onChange={(e) =>
-                      updateVariant(idx, {
-                        compare_at_bdt: e.target.value ? Number(e.target.value) : null,
-                      })
-                    }
-                  />
-                  <Input
-                    type="number"
-                    placeholder="Stock"
-                    value={v.stock}
-                    onChange={(e) => updateVariant(idx, { stock: Number(e.target.value) })}
-                  />
-                  <Input
-                    placeholder="SKU"
-                    value={v.sku}
-                    onChange={(e) => updateVariant(idx, { sku: e.target.value })}
-                  />
+                <div key={v.id || idx} className="grid grid-cols-2 sm:grid-cols-7 gap-2 items-end rounded-xl border border-border p-3">
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">Size</span>
+                    <Input
+                      placeholder="1L"
+                      value={v.size}
+                      onChange={(e) => updateVariant(idx, { size: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">Price (৳)</span>
+                    <Input
+                      type="number"
+                      placeholder="Price ৳"
+                      value={v.price_bdt}
+                      onChange={(e) => updateVariant(idx, { price_bdt: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">Compare (৳)</span>
+                    <Input
+                      type="number"
+                      placeholder="Compare ৳"
+                      value={v.compare_at_bdt ?? ''}
+                      onChange={(e) =>
+                        updateVariant(idx, {
+                          compare_at_bdt: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">Stock</span>
+                    <Input
+                      type="number"
+                      placeholder="Stock"
+                      value={v.stock}
+                      onChange={(e) => updateVariant(idx, { stock: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">Weight (kg)</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.56"
+                      value={v.weight_kg ?? ''}
+                      onChange={(e) =>
+                        updateVariant(idx, {
+                          weight_kg: e.target.value ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium text-muted-foreground">SKU</span>
+                    <Input
+                      placeholder="SKU"
+                      value={v.sku}
+                      onChange={(e) => updateVariant(idx, { sku: e.target.value })}
+                    />
+                  </div>
                   <Button
                     type="button"
                     variant="ghost"

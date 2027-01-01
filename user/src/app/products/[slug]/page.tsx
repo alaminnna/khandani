@@ -8,13 +8,9 @@ import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
 
+export const runtime = 'edge';
 export const revalidate = 5;
 export const dynamicParams = true;
-
-export async function generateStaticParams() {
-  const products = await getActiveProducts();
-  return products.map((p) => ({ slug: p.slug }));
-}
 
 export async function generateMetadata({
   params,

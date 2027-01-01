@@ -573,11 +573,35 @@ pub async fn get_categories(State(state): State<AppState>) -> Json<Value> {
     Json(json!([]))
 }
 
+#[derive(sqlx::FromRow)]
+struct PublicProductRow {
+    id: String,
+    name: String,
+    name_bn: String,
+    slug: String,
+    sku: String,
+    cat_name: Option<String>,
+    cat_slug: Option<String>,
+    description_en: String,
+    description_bn: String,
+    base_price_bdt: i32,
+    compare_at_price_bdt: Option<i32>,
+    unit: String,
+    featured: bool,
+    new_arrival: bool,
+    status: String,
+    images_raw: String,
+    seo_title: Option<String>,
+    seo_description: Option<String>,
+}
+
 pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
     if let Some(pool) = &state.pool {
-        let prods = sqlx::query_as::<_, (String, String, String, String, String, Option<String>, Option<String>, String, String, i32, Option<i32>, String, bool, bool, String, String)>(
-            "SELECT p.id, p.name, p.name_bn, p.slug, p.sku, c.name, c.slug, p.description_en, p.description_bn, \
-             p.base_price_bdt, p.compare_at_price_bdt, p.unit, p.featured, p.new_arrival, p.status, CAST(p.images_json AS CHAR) \
+        let prods = sqlx::query_as::<_, PublicProductRow>(
+            "SELECT p.id, p.name, p.name_bn, p.slug, p.sku, c.name AS cat_name, c.slug AS cat_slug, \
+             p.description_en, p.description_bn, p.base_price_bdt, p.compare_at_price_bdt, \
+             p.unit, p.featured, p.new_arrival, p.status, CAST(p.images_json AS CHAR) AS images_raw, \
+             p.seo_title, p.seo_description \
              FROM products p LEFT JOIN categories c ON c.id = p.category_id \
              WHERE p.status = 'Active' ORDER BY p.created_at DESC",
         )
@@ -594,11 +618,11 @@ pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
         if let Ok(rows) = prods {
             let list: Vec<Value> = rows
                 .into_iter()
-                .map(|(id, name, name_bn, slug, sku, cat_name, cat_slug, desc_en, desc_bn, base_price, compare_at, unit, featured, new_arrival, status, images_str)| {
-                    let images: Value = serde_json::from_str(&images_str).unwrap_or_else(|_| json!([]));
+                .map(|r| {
+                    let images: Value = serde_json::from_str(&r.images_raw).unwrap_or_else(|_| json!([]));
                     let p_vars: Vec<Value> = vars
                         .iter()
-                        .filter(|v| v.1 == id)
+                        .filter(|v| v.1 == r.id)
                         .map(|(vid, pid, size, price, comp, stock, vsku, img, w_kg)| {
                             let effective_weight = if *w_kg > 0.0 {
                                 *w_kg
@@ -614,14 +638,16 @@ pub async fn get_products(State(state): State<AppState>) -> Json<Value> {
                         })
                         .collect();
                     json!({
-                        "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sku": sku,
-                        "category": cat_name.unwrap_or_default(),
-                        "category_slug": cat_slug.unwrap_or_default(),
-                        "description_en": desc_en, "description_bn": desc_bn,
-                        "base_price_bdt": base_price, "compare_at_price_bdt": compare_at,
-                        "unit": unit, "featured": featured, "new_arrival": new_arrival,
-                        "status": status, "images": images, "variants": p_vars,
-                        "seo_title": "", "seo_description": "", "created_at": "2026-12-29T00:00:00Z"
+                        "id": r.id, "name": r.name, "name_bn": r.name_bn, "slug": r.slug, "sku": r.sku,
+                        "category": r.cat_name.unwrap_or_default(),
+                        "category_slug": r.cat_slug.unwrap_or_default(),
+                        "description_en": r.description_en, "description_bn": r.description_bn,
+                        "base_price_bdt": r.base_price_bdt, "compare_at_price_bdt": r.compare_at_price_bdt,
+                        "unit": r.unit, "featured": r.featured, "new_arrival": r.new_arrival,
+                        "status": r.status, "images": images, "variants": p_vars,
+                        "seo_title": r.seo_title.unwrap_or_default(),
+                        "seo_description": r.seo_description.unwrap_or_default(),
+                        "created_at": "2026-12-29T00:00:00Z"
                     })
                 })
                 .collect();
