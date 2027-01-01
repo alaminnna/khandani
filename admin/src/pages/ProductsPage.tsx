@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Archive, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Archive, Copy, Download, Edit, Eye, EyeOff, Image as ImageIcon, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
-import { assetUrl, formatBdt, mediaProxyUrl } from '@/lib/utils';
+import { assetUrl, downloadCsv, formatBdt, mediaProxyUrl } from '@/lib/utils';
 import type { Product, ProductVariant } from '@/types/api';
 import { MediaPicker } from '@/components/MediaPicker';
 import { Button } from '@/components/ui/button';
@@ -118,14 +118,37 @@ export default function ProductsPage() {
             Manage catalog, variants, prices, BN/EN descriptions, and archive status.
           </p>
         </div>
-        <Button
-          onClick={() => {
-            setIsNew(true);
-            setEditing({ ...EMPTY_PRODUCT });
-          }}
-        >
-          <Plus className="h-4 w-4" /> Add Product
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={products.length === 0}
+            onClick={() =>
+              downloadCsv(
+                `khandani-products-${new Date().toISOString().slice(0, 10)}.csv`,
+                products.map((p) => ({
+                  name: p.name,
+                  name_bn: p.name_bn,
+                  sku: p.sku,
+                  category: p.category,
+                  base_price_bdt: p.base_price_bdt,
+                  status: p.status,
+                  variants: (p.variants || []).length,
+                }))
+              )
+            }
+          >
+            <Download className="h-4 w-4" /> Export CSV
+          </Button>
+          <Button
+            onClick={() => {
+              setIsNew(true);
+              setEditing({ ...EMPTY_PRODUCT });
+            }}
+          >
+            <Plus className="h-4 w-4" /> Add Product
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -288,6 +311,30 @@ export default function ProductsPage() {
                           >
                             <Edit className="h-3.5 w-3.5" /> Edit
                           </Link>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Duplicate product"
+                            onClick={() => {
+                              setIsNew(true);
+                              setEditing({
+                                ...p,
+                                id: undefined,
+                                name: `${p.name} (Copy)`,
+                                slug: `${p.slug}-copy`,
+                                sku: `${p.sku}-COPY`,
+                                status: 'Active',
+                                variants: (p.variants || []).map((vr, i) => ({
+                                  ...vr,
+                                  id: `tmp-${Date.now()}-${i}`,
+                                  product_id: '',
+                                  sku: `${vr.sku}-COPY`,
+                                })),
+                              });
+                            }}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"

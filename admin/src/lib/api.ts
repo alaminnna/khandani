@@ -181,6 +181,19 @@ export const adminApi = {
     request<AdminOrder>(`/admin/orders/${id}/cancel`, { method: 'POST' }),
   setOrderStatus: (id: string, status: OrderStatus) =>
     request<AdminOrder>(`/admin/orders/${id}/status`, { method: 'POST', body: { status } }),
+  refundOrder: (id: string, payload: { amount_bdt: number; reason: string; restock: boolean }) =>
+    request<{ id: string; order_number: string; status: OrderStatus; restocked: boolean }>(
+      `/admin/orders/${id}/refund`,
+      { method: 'POST', body: payload }
+    ),
+  savePage: (
+    slug: string,
+    payload: { title_bn: string; title_en: string; body_bn: string; body_en: string }
+  ) =>
+    request<{ saved: boolean; slug: string }>(`/admin/pages/${encodeURIComponent(slug)}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
   addOrderNote: (id: string, text: string) =>
     request<AdminOrder>(`/admin/orders/${id}/notes`, { method: 'POST', body: { text } }),
   toggleBlacklist: (id: string) =>

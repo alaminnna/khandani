@@ -68,6 +68,21 @@ fn require_pool(state: &AppState) -> Result<&MySqlPool, (StatusCode, Json<Value>
     })
 }
 
+fn client_ip(headers: &HeaderMap) -> String {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
+            return first.to_string();
+        }
+    }
+    if let Some(xri) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        let s = xri.trim();
+        if !s.is_empty() {
+            return s.to_string();
+        }
+    }
+    "-".to_string()
+}
+
 async fn write_audit(pool: &MySqlPool, claims: &Claims, action: &str, resource: &str, diff: Value) {
     let _ = sqlx::query(
         "INSERT INTO audit_log (id, actor_id, actor_email, action, resource, diff_json) VALUES (?, ?, ?, ?, ?, ?)",
@@ -148,6 +163,7 @@ pub struct LoginRequest {
 }
 
 pub async fn login(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
@@ -210,7 +226,8 @@ pub async fn login(
     )
     .map_err(db_err)?;
 
-    write_audit(pool, &claims, "login", "auth", json!({ "email": db_email })).await;
+    let ip = client_ip(&headers);
+    write_audit(pool, &claims, "login", "auth", json!({ "email": db_email, "_ip": ip })).await;
 
     let must_change_password = req.password == "Khandani@2026";
 
@@ -1263,21 +1280,23 @@ pub async fn list_users(
     let _claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let rows = sqlx::query_as::<_, (String, String, String, String, String)>(
-        "SELECT id, name, email, role, CAST(created_at AS CHAR) FROM admin_users ORDER BY created_at ASC",
+        "SELECT u.id, u.name, u.email, u.role, \
+         COALESCE((SELECT CAST(MAX(a.created_at) AS CHAR) FROM audit_log a WHERE a.actor_email = u.email AND a.action = 'login'), CAST(u.created_at AS CHAR)) \
+         FROM admin_users u ORDER BY u.created_at ASC",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, email, role, created_at)| {
+        .map(|(id, name, email, role, last_login)| {
             let is_owner = role == "owner";
             json!({
                 "id": id,
                 "name": name,
                 "email": email,
                 "role": role,
-                "last_login_at": created_at.replace(' ', "T") + "Z",
+                "last_login_at": last_login.replace(' ', "T") + "Z",
                 "permissions": {
                     "orders": true,
                     "products": true,
@@ -1298,16 +1317,23 @@ pub async fn get_audit_log(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, Option<String>, String, String, String)>(
-        "SELECT id, actor_email, action, resource, CAST(created_at AS CHAR) FROM audit_log ORDER BY created_at DESC LIMIT 100",
+    let rows = sqlx::query_as::<_, (String, Option<String>, String, String, Option<String>, String)>(
+        "SELECT id, actor_email, action, resource, CAST(diff_json AS CHAR), CAST(created_at AS CHAR) \
+         FROM audit_log ORDER BY created_at DESC LIMIT 200",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, actor_email, action, resource, created_at)| {
+        .map(|(id, actor_email, action, resource, diff_raw, created_at)| {
             let actor = actor_email.unwrap_or_else(|| "system".to_string());
+            let ip = diff_raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .and_then(|v| v.get("_ip").and_then(Value::as_str).map(ToString::to_string))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "-".to_string());
             json!({
                 "id": id,
                 "actor": actor,
@@ -1316,7 +1342,7 @@ pub async fn get_audit_log(
                 "action": action,
                 "target": resource,
                 "resource": resource,
-                "ip": "-",
+                "ip": ip,
                 "created_at": created_at.replace(' ', "T") + "Z"
             })
         })
@@ -1985,6 +2011,261 @@ pub async fn create_admin_order(
     })))
 }
 
+#[derive(Deserialize)]
+pub struct AdminOrderPatch {
+    pub address: Option<String>,
+    pub area: Option<String>,
+    pub delivery_charge: Option<i32>,
+    pub discount_bdt: Option<i32>,
+    pub note: Option<String>,
+}
+
+pub async fn update_admin_order(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AdminOrderPatch>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let ip = client_ip(&headers);
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let row: Option<(String, String, String, String, String, i32, i32, i32)> = sqlx::query_as(
+        "SELECT id, order_number, status, address, area, subtotal, discount_bdt, delivery_charge \
+         FROM orders WHERE id = ? OR order_number = ? LIMIT 1 FOR UPDATE",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some((oid, order_number, status, cur_addr, cur_area, subtotal, cur_disc, cur_del)) = row else {
+        let _ = tx.rollback().await;
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Order not found" } })),
+        ));
+    };
+
+    if matches!(status.as_str(), "shipped" | "delivered" | "cancelled" | "returned") {
+        let _ = tx.rollback().await;
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": { "code": "ORDER_LOCKED", "message": format!("Cannot edit order in '{status}' status.") } })),
+        ));
+    }
+
+    let next_addr = body.address.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&cur_addr).to_string();
+    let next_area = body
+        .area
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| matches!(s.as_str(), "inside_dhaka" | "dhaka_suburb" | "outside_dhaka"))
+        .unwrap_or(cur_area);
+    let next_disc = body.discount_bdt.unwrap_or(cur_disc).max(0);
+    let next_del = body.delivery_charge.unwrap_or(cur_del).max(0);
+    let next_total = (subtotal - next_disc).max(0) + next_del;
+
+    sqlx::query(
+        "UPDATE orders SET address = ?, area = ?, zone_id = ?, discount_bdt = ?, delivery_charge = ?, total = ?, note = COALESCE(?, note) WHERE id = ?",
+    )
+    .bind(&next_addr)
+    .bind(&next_area)
+    .bind(&next_area)
+    .bind(next_disc)
+    .bind(next_del)
+    .bind(next_total)
+    .bind(&body.note)
+    .bind(&oid)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let _ = sqlx::query(
+        "INSERT INTO order_status_history (id, order_id, status, label, note, actor) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&oid)
+    .bind(&status)
+    .bind("Order edited")
+    .bind(format!("Total: ৳{next_total} (del ৳{next_del}, disc ৳{next_disc})"))
+    .bind(&claims.email)
+    .execute(&mut *tx)
+    .await;
+
+    tx.commit().await.map_err(db_err)?;
+    write_audit(
+        pool,
+        &claims,
+        "order.edit",
+        &format!("orders/{order_number}"),
+        json!({ "total": next_total, "delivery_charge": next_del, "discount_bdt": next_disc, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({ "id": oid, "order_number": order_number, "total": next_total, "updated": true })))
+}
+
+#[derive(Deserialize)]
+pub struct AdminRefundInput {
+    pub amount_bdt: i32,
+    pub reason: String,
+    pub restock: Option<bool>,
+}
+
+pub async fn refund_order(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AdminRefundInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let ip = client_ip(&headers);
+    let reason = body.reason.trim();
+    if body.amount_bdt < 0 || reason.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_INPUT", "message": "Refund amount and reason are required." } })),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ? LIMIT 1 FOR UPDATE",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some((oid, order_number, prev_status)) = row else {
+        let _ = tx.rollback().await;
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Order not found" } })),
+        ));
+    };
+
+    let want_restock = body.restock.unwrap_or(false);
+    let prev = prev_status.to_lowercase();
+    let should_restock = want_restock && prev != "cancelled" && prev != "returned";
+    if should_restock {
+        let items: Vec<(String, i32)> = sqlx::query_as(
+            "SELECT variant_id, qty FROM order_items WHERE order_id = ?",
+        )
+        .bind(&oid)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        for (vid, qty) in items {
+            if qty > 0 && !vid.is_empty() {
+                sqlx::query("UPDATE product_variants SET stock = stock + ? WHERE id = ?")
+                    .bind(qty)
+                    .bind(&vid)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+            }
+        }
+    }
+
+    sqlx::query("UPDATE orders SET status = 'returned' WHERE id = ?")
+        .bind(&oid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+    let hist_note = format!(
+        "Refund/Return: ৳{} — {} (restock: {})",
+        body.amount_bdt,
+        reason,
+        if should_restock { "yes" } else { "no" }
+    );
+    let _ = sqlx::query(
+        "INSERT INTO order_status_history (id, order_id, status, label, note, actor) VALUES (?, ?, 'returned', ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&oid)
+    .bind(format!("Refunded / Returned (৳{})", body.amount_bdt))
+    .bind(&hist_note)
+    .bind(&claims.email)
+    .execute(&mut *tx)
+    .await;
+
+    tx.commit().await.map_err(db_err)?;
+    if should_restock {
+        state.invalidate_bootstrap_cache().await;
+    }
+
+    write_audit(
+        pool,
+        &claims,
+        "order.refund",
+        &format!("orders/{order_number}"),
+        json!({ "amount_bdt": body.amount_bdt, "reason": reason, "restocked": should_restock, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({ "id": oid, "order_number": order_number, "status": "returned", "restocked": should_restock })))
+}
+
+#[derive(Deserialize)]
+pub struct AdminNoteInput {
+    pub text: String,
+}
+
+pub async fn add_order_note(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<AdminNoteInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let text = body.text.trim();
+    if text.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_INPUT", "message": "Note text is required." } })),
+        ));
+    }
+
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT id, order_number, status FROM orders WHERE id = ? OR order_number = ? LIMIT 1",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((oid, order_number, status)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Order not found" } })),
+        ));
+    };
+
+    sqlx::query(
+        "INSERT INTO order_status_history (id, order_id, status, label, note, actor) VALUES (?, ?, ?, 'Note added', ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(&oid)
+    .bind(&status)
+    .bind(text)
+    .bind(&claims.email)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    write_audit(pool, &claims, "order.note", &format!("orders/{order_number}"), json!({ "note": text })).await;
+    Ok(Json(json!({ "id": oid, "saved": true })))
+}
+
 // ---------------------------------------------------------------------------
 // Dashboard, Order Counts, Settings GET, Inventory, Customers (Real TiDB)
 // ---------------------------------------------------------------------------
@@ -2104,6 +2385,25 @@ pub async fn get_dashboard(
     }
     order_counts_map.insert("all".to_string(), json!(all_orders_count));
 
+    let top_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name) AS pname, \
+         CAST(COALESCE(SUM(oi.qty), 0) AS SIGNED) AS units, \
+         CAST(COALESCE(SUM(oi.line_total_bdt), 0) AS SIGNED) AS rev \
+         FROM order_items oi \
+         JOIN orders o ON o.id = oi.order_id \
+         LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
+         LEFT JOIN products p ON p.id = pv.product_id \
+         WHERE o.status NOT IN ('cancelled', 'returned') \
+         GROUP BY pname ORDER BY rev DESC LIMIT 5",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let top_products: Vec<Value> = top_rows
+        .into_iter()
+        .map(|(name, units, revenue_bdt)| json!({ "name": name, "units": units, "revenue_bdt": revenue_bdt }))
+        .collect();
+
     Ok(Json(json!({
         "today_orders": today_orders,
         "today_sales": today_sales,
@@ -2113,7 +2413,7 @@ pub async fn get_dashboard(
         "order_counts": Value::Object(order_counts_map),
         "series_7d": series_7d,
         "series_30d": series_30d,
-        "top_products": [],
+        "top_products": top_products,
         "low_stock": low_stock,
         "courier_balances": [],
         "recent_orders": recent_orders,
@@ -2284,12 +2584,60 @@ pub async fn get_reports_summary(
         .into_iter()
         .map(|(area, orders, revenue_bdt)| json!({ "area": area, "orders": orders, "revenue_bdt": revenue_bdt }))
         .collect();
+    let prod_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name) AS pname, \
+         CAST(COALESCE(SUM(oi.qty), 0) AS SIGNED) AS units, \
+         CAST(COALESCE(SUM(oi.line_total_bdt), 0) AS SIGNED) AS rev \
+         FROM order_items oi \
+         JOIN orders o ON o.id = oi.order_id \
+         LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
+         LEFT JOIN products p ON p.id = pv.product_id \
+         WHERE o.status NOT IN ('cancelled', 'returned') \
+         GROUP BY pname ORDER BY rev DESC LIMIT 20",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let by_product: Vec<Value> = prod_rows
+        .into_iter()
+        .map(|(name, units, revenue_bdt)| json!({ "name": name, "units": units, "revenue_bdt": revenue_bdt }))
+        .collect();
+
+    let courier_rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT courier, \
+         CAST(SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS SIGNED), \
+         CAST(SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) AS SIGNED) \
+         FROM orders WHERE courier IS NOT NULL AND courier != '' GROUP BY courier",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let courier_success_rate: Vec<Value> = courier_rows
+        .into_iter()
+        .map(|(courier, delivered, returned)| {
+            let denom = delivered + returned;
+            let rate = if denom > 0 { ((delivered as f64 / denom as f64) * 100.0).round() as i64 } else { 0 };
+            json!({ "courier": courier, "delivered": delivered, "returned": returned, "rate_pct": rate })
+        })
+        .collect();
+
+    let (returned_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM orders WHERE status = 'returned'")
+            .fetch_one(pool)
+            .await
+            .unwrap_or((0,));
+    let return_rate_pct = if total_orders + returned_count > 0 {
+        ((returned_count as f64 / (total_orders + returned_count) as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+
     Ok(Json(json!({
         "sales_by_day": sales_by_day,
-        "by_product": [],
+        "by_product": by_product,
         "by_area": by_area,
-        "return_rate_pct": 0,
-        "courier_success_rate": [],
+        "return_rate_pct": return_rate_pct,
+        "courier_success_rate": courier_success_rate,
         "total_revenue_bdt": total_revenue,
         "total_orders": total_orders
     })))

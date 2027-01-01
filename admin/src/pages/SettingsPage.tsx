@@ -22,7 +22,6 @@ import type { CourierProvider, IntegrationsSettings } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import { Card, Input, Label, Textarea } from '@/components/ui/primitives';
 import { CopyField, IntegrationCard, SecretInput } from '@/components/settings/IntegrationCard';
-import { CouponsManager } from '@/components/settings/CouponsManager';
 import { ThemeFooterTab } from '@/components/settings/ThemeFooterTab';
 import { UsersSecurityTab } from '@/components/settings/UsersSecurityTab';
 
@@ -709,7 +708,20 @@ export default function SettingsPage() {
               </div>
             </IntegrationCard>
           </div>
-          <CouponsManager />
+          <Card className="p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold">Coupons &amp; Discounts</h3>
+              <p className="text-xs text-muted-foreground">
+                Managed in one place on the Coupons page (restrictions, usage counts, and active toggle).
+              </p>
+            </div>
+            <a
+              href="/coupons"
+              className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90"
+            >
+              Open Coupons →
+            </a>
+          </Card>
         </div>
       )}
 

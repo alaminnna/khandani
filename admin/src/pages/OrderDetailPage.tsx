@@ -21,7 +21,7 @@ import { formatBdt, formatDateTime, formatRelativeTime } from '@/lib/utils';
 import type { OrderStatus } from '@/types/api';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
-import { Badge, Card, Label, Modal, Skeleton, StatusBadge, Textarea } from '@/components/ui/primitives';
+import { Badge, Card, Input, Label, Modal, Skeleton, StatusBadge, Textarea } from '@/components/ui/primitives';
 
 function areaLabel(area: string | undefined, isEn: boolean): string {
   if (area === 'inside_dhaka') return isEn ? 'Inside Dhaka' : 'ঢাকার ভিতরে';
@@ -37,6 +37,16 @@ export default function OrderDetailPage() {
   const isEn = useIsEn();
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editAddr, setEditAddr] = useState('');
+  const [editArea, setEditArea] = useState<'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka'>('inside_dhaka');
+  const [editDelivery, setEditDelivery] = useState('');
+  const [editDiscount, setEditDiscount] = useState('');
+  const [refundModalOpen, setRefundModalOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundRestock, setRefundRestock] = useState(true);
+  const [noteText, setNoteText] = useState('');
 
   const {
     data: order,
@@ -77,6 +87,58 @@ export default function OrderDetailPage() {
       setCancelModalOpen(false);
       setCancelReason('');
       invalidate();
+    },
+  });
+
+  const editMut = useMutation({
+    mutationFn: () =>
+      adminApi.updateOrder(id, {
+        address: editAddr.trim() || undefined,
+        area: editArea,
+        delivery_charge: editDelivery.trim() !== '' ? Math.max(0, Number(editDelivery)) : undefined,
+        discount_bdt: editDiscount.trim() !== '' ? Math.max(0, Number(editDiscount)) : undefined,
+      } as Partial<import('@/types/api').AdminOrder>),
+    onSuccess: () => {
+      toast.success(isEn ? 'Order updated' : 'অর্ডার আপডেট হয়েছে');
+      setEditModalOpen(false);
+      invalidate();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to update order');
+    },
+  });
+
+  const refundMut = useMutation({
+    mutationFn: () =>
+      adminApi.refundOrder(id, {
+        amount_bdt: Math.max(0, Number(refundAmount) || 0),
+        reason: refundReason.trim(),
+        restock: refundRestock,
+      }),
+    onSuccess: (res) => {
+      toast.success(
+        res.restocked
+          ? isEn ? 'Refund recorded & stock restored' : 'রিফান্ড সংরক্ষিত ও স্টক ফেরত হয়েছে'
+          : isEn ? 'Refund recorded' : 'রিফান্ড সংরক্ষিত হয়েছে'
+      );
+      setRefundModalOpen(false);
+      setRefundReason('');
+      invalidate();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to record refund');
+    },
+  });
+
+  const noteMut = useMutation({
+    mutationFn: () => adminApi.addOrderNote(id, noteText.trim()),
+    onSuccess: () => {
+      toast.success(isEn ? 'Note added' : 'নোট যোগ হয়েছে');
+      setNoteText('');
+      invalidate();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Failed to add note');
     },
   });
 
@@ -357,6 +419,50 @@ export default function OrderDetailPage() {
                   {isEn ? 'Mark Returned' : 'রিটার্নড'}
                 </Button>
               )}
+              {(order.status === 'pending' || order.status === 'confirmed') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEditAddr(order.address || '');
+                    setEditArea(
+                      order.area === 'dhaka_suburb' || order.area === 'outside_dhaka'
+                        ? order.area
+                        : 'inside_dhaka'
+                    );
+                    setEditDelivery(String(order.delivery_charge ?? 0));
+                    setEditDiscount(String(discount));
+                    setEditModalOpen(true);
+                  }}
+                >
+                  {isEn ? 'Edit Order' : 'অর্ডার এডিট'}
+                </Button>
+              )}
+              <Link
+                to={`/orders/new?${new URLSearchParams({
+                  name: order.customer_name || '',
+                  phone: order.phone || '',
+                  address: order.address || '',
+                  area: order.area || 'inside_dhaka',
+                }).toString()}`}
+                className="inline-flex h-8 items-center rounded-md border border-border bg-background px-3 text-xs font-semibold hover:bg-muted"
+              >
+                {isEn ? 'Duplicate / Reorder' : 'ডুপ্লিকেট / রি-অর্ডার'}
+              </Link>
+              {order.status !== 'cancelled' && order.status !== 'returned' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setRefundAmount(String(order.total ?? 0));
+                    setRefundReason('');
+                    setRefundRestock(true);
+                    setRefundModalOpen(true);
+                  }}
+                >
+                  {isEn ? 'Refund / Return' : 'রিফান্ড / রিটার্ন'}
+                </Button>
+              )}
             </div>
             {(order.status === 'cancelled' || order.status === 'returned') && (
               <p className="text-xs text-muted-foreground">
@@ -366,6 +472,98 @@ export default function OrderDetailPage() {
               </p>
             )}
           </Card>
+
+          {editModalOpen && (
+            <Modal
+              open
+              onClose={() => setEditModalOpen(false)}
+              title={isEn ? `Edit ${order.order_number}` : `${order.order_number} এডিট`}
+            >
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label>{isEn ? 'Delivery Address' : 'ডেলিভারি ঠিকানা'}</Label>
+                  <Textarea rows={2} value={editAddr} onChange={(e) => setEditAddr(e.target.value)} />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1.5">
+                    <Label>{isEn ? 'Zone' : 'জোন'}</Label>
+                    <select
+                      value={editArea}
+                      onChange={(e) =>
+                        setEditArea(e.target.value as 'inside_dhaka' | 'dhaka_suburb' | 'outside_dhaka')
+                      }
+                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-xs"
+                    >
+                      <option value="inside_dhaka">Inside Dhaka</option>
+                      <option value="dhaka_suburb">Dhaka Suburb</option>
+                      <option value="outside_dhaka">Outside Dhaka</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{isEn ? 'Delivery (৳)' : 'ডেলিভারি (৳)'}</Label>
+                    <Input type="number" min={0} value={editDelivery} onChange={(e) => setEditDelivery(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{isEn ? 'Discount (৳)' : 'ছাড় (৳)'}</Label>
+                    <Input type="number" min={0} value={editDiscount} onChange={(e) => setEditDiscount(e.target.value)} />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 border-t border-border pt-3">
+                  <Button type="button" variant="outline" onClick={() => setEditModalOpen(false)}>
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </Button>
+                  <Button type="button" disabled={editMut.isPending} onClick={() => editMut.mutate()}>
+                    {editMut.isPending ? (isEn ? 'Saving...' : 'সেভ হচ্ছে...') : isEn ? 'Save Changes' : 'সেভ করুন'}
+                  </Button>
+                </div>
+              </div>
+            </Modal>
+          )}
+
+          {refundModalOpen && (
+            <Modal
+              open
+              onClose={() => setRefundModalOpen(false)}
+              title={isEn ? `Refund / Return ${order.order_number}` : `রিফান্ড / রিটার্ন ${order.order_number}`}
+            >
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label>{isEn ? 'Refund Amount (৳)' : 'রিফান্ড পরিমাণ (৳)'}</Label>
+                  <Input type="number" min={0} value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>{isEn ? 'Reason *' : 'কারণ *'}</Label>
+                  <Textarea
+                    rows={2}
+                    value={refundReason}
+                    onChange={(e) => setRefundReason(e.target.value)}
+                    placeholder={isEn ? 'Damaged bottle, customer refused...' : 'বোতল ক্ষতিগ্রস্ত, গ্রাহক গ্রহণ করেননি...'}
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={refundRestock}
+                    onChange={(e) => setRefundRestock(e.target.checked)}
+                  />
+                  {isEn ? 'Restore variant stock back to inventory' : 'পণ্যের স্টক ইনভেন্টরিতে ফেরত দিন'}
+                </label>
+                <div className="flex justify-end gap-2 border-t border-border pt-3">
+                  <Button type="button" variant="outline" onClick={() => setRefundModalOpen(false)}>
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={refundMut.isPending || !refundReason.trim()}
+                    onClick={() => refundMut.mutate()}
+                  >
+                    {refundMut.isPending ? (isEn ? 'Saving...' : 'সেভ হচ্ছে...') : isEn ? 'Confirm Refund' : 'রিফান্ড নিশ্চিত করুন'}
+                  </Button>
+                </div>
+              </div>
+            </Modal>
+          )}
 
           {cancelModalOpen && (
             <Modal
@@ -408,10 +606,10 @@ export default function OrderDetailPage() {
             </Modal>
           )}
 
-          {/* Status Timeline */}
-          <Card className="p-5 space-y-3 print:hidden">
+          {/* Status Timeline + Add Note */}
+          <Card className="p-5 space-y-4 print:hidden">
             <h2 className="text-sm font-bold">
-              {isEn ? 'Timeline' : 'অর্ডার টাইমলাইন'}
+              {isEn ? 'Timeline & Notes' : 'অর্ডার টাইমলাইন ও নোট'}
             </h2>
             <ol className="space-y-3 border-l border-border pl-4 text-sm">
               {Array.isArray(order.timeline) && order.timeline.length > 0 ? (
@@ -446,6 +644,21 @@ export default function OrderDetailPage() {
                 </li>
               )}
             </ol>
+            <div className="flex gap-2 border-t border-border pt-3">
+              <Input
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+                placeholder={isEn ? 'Add internal note...' : 'ইন্টারনাল নোট লিখুন...'}
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={noteMut.isPending || !noteText.trim()}
+                onClick={() => noteMut.mutate()}
+              >
+                {isEn ? 'Add' : 'যোগ করুন'}
+              </Button>
+            </div>
           </Card>
         </div>
 

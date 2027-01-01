@@ -15,6 +15,7 @@ export default function ReviewsPage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'all' | ReviewStatus>('pending');
   const [search, setSearch] = useState('');
+  const [ratingFilter, setRatingFilter] = useState<'all' | number>('all');
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
 
   const { data: reviews = [], isLoading, isError, refetch } = useQuery({
@@ -72,6 +73,7 @@ export default function ReviewsPage() {
     const q = search.trim().toLowerCase();
     return reviews.filter((r) => {
       if (tab !== 'all' && r.status !== tab) return false;
+      if (ratingFilter !== 'all' && r.rating !== ratingFilter) return false;
       if (!q) return true;
       return (
         r.author_name.toLowerCase().includes(q) ||
@@ -79,7 +81,7 @@ export default function ReviewsPage() {
         (r.phone || '').toLowerCase().includes(q)
       );
     });
-  }, [reviews, tab, search]);
+  }, [reviews, tab, ratingFilter, search]);
 
   const tabs: Array<{ key: 'all' | ReviewStatus; label: string }> = [
     { key: 'pending', label: isEn ? 'Pending' : 'পেন্ডিং' },
@@ -131,15 +133,32 @@ export default function ReviewsPage() {
           ))}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={isEn ? 'Search name, text, phone...' : 'নাম, লেখা বা ফোন খুঁজুন...'}
-            className="pl-9"
-          />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <select
+            value={String(ratingFilter)}
+            onChange={(e) =>
+              setRatingFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+            }
+            aria-label="Filter by rating"
+            className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium"
+          >
+            <option value="all">{isEn ? 'All ratings' : 'সব রেটিং'}</option>
+            {[5, 4, 3, 2, 1].map((n) => (
+              <option key={n} value={n}>
+                {n} ★
+              </option>
+            ))}
+          </select>
+          <div className="relative flex-1 sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={isEn ? 'Search name, text, phone...' : 'নাম, লেখা বা ফোন খুঁজুন...'}
+              className="pl-9"
+            />
+          </div>
         </div>
       </div>
 

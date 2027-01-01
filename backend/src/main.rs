@@ -146,10 +146,15 @@ async fn main() {
         .route("/admin/dashboard", get(routes::admin::get_dashboard))
         .route("/admin/orders/counts", get(routes::admin::get_order_counts))
         .route("/admin/orders", get(routes::admin::get_orders).post(routes::admin::create_admin_order))
-        .route("/admin/orders/{id}", get(routes::admin::get_order_by_id))
+        .route(
+            "/admin/orders/{id}",
+            get(routes::admin::get_order_by_id).patch(routes::admin::update_admin_order),
+        )
         .route("/admin/orders/{id}/confirm", post(routes::admin::confirm_order))
         .route("/admin/orders/{id}/cancel", post(routes::admin::cancel_order))
         .route("/admin/orders/{id}/status", post(routes::admin::set_order_status))
+        .route("/admin/orders/{id}/refund", post(routes::admin::refund_order))
+        .route("/admin/orders/{id}/notes", post(routes::admin::add_order_note))
         .route("/admin/inventory", get(routes::admin::get_inventory))
         .route("/admin/customers", get(routes::admin::get_customers))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
