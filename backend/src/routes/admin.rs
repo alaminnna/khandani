@@ -1150,16 +1150,30 @@ pub async fn list_hero_slides(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _c = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool)>(
-        "SELECT id, title_en, title_bn, image, sort_order, active FROM hero_slides ORDER BY sort_order ASC",
+    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, String, i32, bool)>(
+        "SELECT id, badge_en, badge_bn, title_en, title_bn, subtitle_en, subtitle_bn, button_text_en, button_text_bn, button_link, image, sort_order, active FROM hero_slides ORDER BY sort_order ASC",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, title_en, title_bn, image, sort_order, active)| {
-            json!({ "id": id, "title_en": title_en, "title_bn": title_bn, "image": image, "order": sort_order, "active": active })
+        .map(|(id, badge_en, badge_bn, title_en, title_bn, subtitle_en, subtitle_bn, button_text_en, button_text_bn, button_link, image, sort_order, active)| {
+            json!({
+                "id": id,
+                "badge_en": badge_en.unwrap_or_default(),
+                "badge_bn": badge_bn.unwrap_or_default(),
+                "title_en": title_en,
+                "title_bn": title_bn,
+                "subtitle_en": subtitle_en.unwrap_or_default(),
+                "subtitle_bn": subtitle_bn.unwrap_or_default(),
+                "button_text_en": button_text_en.unwrap_or_default(),
+                "button_text_bn": button_text_bn.unwrap_or_default(),
+                "button_link": button_link.unwrap_or_default(),
+                "image": image,
+                "order": sort_order,
+                "active": active
+            })
         })
         .collect();
     Ok(Json(json!(items)))
@@ -1167,8 +1181,16 @@ pub async fn list_hero_slides(
 
 #[derive(Deserialize)]
 pub struct HeroPatch {
+    pub badge_en: Option<String>,
+    pub badge_bn: Option<String>,
     pub title_en: Option<String>,
     pub title_bn: Option<String>,
+    pub subtitle_en: Option<String>,
+    pub subtitle_bn: Option<String>,
+    pub button_text_en: Option<String>,
+    pub button_text_bn: Option<String>,
+    pub button_link: Option<String>,
+    pub image: Option<String>,
     pub active: Option<bool>,
 }
 
@@ -1180,10 +1202,19 @@ pub async fn patch_hero_slide(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    if let Some(v) = &body.badge_en { sqlx::query("UPDATE hero_slides SET badge_en = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.badge_bn { sqlx::query("UPDATE hero_slides SET badge_bn = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(te) = &body.title_en { sqlx::query("UPDATE hero_slides SET title_en = ? WHERE id = ?").bind(te).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(tb) = &body.title_bn { sqlx::query("UPDATE hero_slides SET title_bn = ? WHERE id = ?").bind(tb).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.subtitle_en { sqlx::query("UPDATE hero_slides SET subtitle_en = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.subtitle_bn { sqlx::query("UPDATE hero_slides SET subtitle_bn = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.button_text_en { sqlx::query("UPDATE hero_slides SET button_text_en = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.button_text_bn { sqlx::query("UPDATE hero_slides SET button_text_bn = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.button_link { sqlx::query("UPDATE hero_slides SET button_link = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
+    if let Some(v) = &body.image { sqlx::query("UPDATE hero_slides SET image = ? WHERE id = ?").bind(v).bind(&id).execute(pool).await.map_err(db_err)?; }
     if let Some(act) = body.active { sqlx::query("UPDATE hero_slides SET active = ? WHERE id = ?").bind(act).bind(&id).execute(pool).await.map_err(db_err)?; }
     state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(&state, vec!["/".into()], vec!["bootstrap".into(), "hero-slides".into()]);
     write_audit(pool, &claims, "update", &format!("hero_slides/{id}"), json!({})).await;
     Ok(Json(json!({ "updated": true, "id": id })))
 }
@@ -1656,7 +1687,7 @@ pub async fn get_dashboard(
     let pool = require_pool(&state)?;
 
     let (today_orders, today_sales): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders WHERE DATE(created_at) = CURDATE()",
+        "SELECT COUNT(*), CAST(COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'returned') THEN total ELSE 0 END), 0) AS SIGNED) FROM orders WHERE DATE(created_at) = CURDATE()",
     )
     .fetch_one(pool)
     .await
@@ -1677,7 +1708,7 @@ pub async fn get_dashboard(
     let low_rows = sqlx::query_as::<_, (String, String, String, String, i32)>(
         "SELECT v.id, p.name, v.size, v.sku, v.stock \
          FROM product_variants v JOIN products p ON p.id = v.product_id \
-         WHERE v.stock <= 15 ORDER BY v.stock ASC LIMIT 10",
+         WHERE p.status = 'Active' AND v.stock <= 15 ORDER BY v.stock ASC LIMIT 10",
     )
     .fetch_all(pool)
     .await
@@ -1730,7 +1761,7 @@ pub async fn get_dashboard(
 
     let series_rows = sqlx::query_as::<_, (String, i64, i64)>(
         "SELECT CAST(DATE(created_at) AS CHAR), CAST(COALESCE(SUM(total), 0) AS SIGNED), COUNT(*) \
-         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) \
+         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND status NOT IN ('cancelled', 'returned') \
          GROUP BY DATE(created_at) ORDER BY DATE(created_at) ASC",
     )
     .fetch_all(pool)
@@ -1916,14 +1947,14 @@ pub async fn get_reports_summary(
     let _claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let (total_orders, total_revenue): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders",
+        "SELECT COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders WHERE status NOT IN ('cancelled', 'returned')",
     )
     .fetch_one(pool)
     .await
     .unwrap_or((0, 0));
     let series_rows = sqlx::query_as::<_, (String, i64, i64)>(
         "SELECT CAST(DATE(created_at) AS CHAR), CAST(COALESCE(SUM(total), 0) AS SIGNED), COUNT(*) \
-         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) \
+         FROM orders WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND status NOT IN ('cancelled', 'returned') \
          GROUP BY DATE(created_at) ORDER BY DATE(created_at) ASC",
     )
     .fetch_all(pool)
@@ -1934,7 +1965,7 @@ pub async fn get_reports_summary(
         .map(|(date, sales, orders)| json!({ "date": date, "sales": sales, "orders": orders }))
         .collect();
     let area_rows = sqlx::query_as::<_, (String, i64, i64)>(
-        "SELECT area, COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders GROUP BY area",
+        "SELECT area, COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED) FROM orders WHERE status NOT IN ('cancelled', 'returned') GROUP BY area",
     )
     .fetch_all(pool)
     .await
@@ -2331,7 +2362,10 @@ pub async fn get_customers(
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let rows = sqlx::query_as::<_, (String, String, String, String, i64, i64, String)>(
-        "SELECT phone, MAX(customer_name), MAX(address), MAX(area), COUNT(*), CAST(COALESCE(SUM(total), 0) AS SIGNED), CAST(MAX(created_at) AS CHAR) \
+        "SELECT phone, MAX(customer_name), MAX(address), MAX(area), \
+         COUNT(CASE WHEN status NOT IN ('cancelled', 'returned') THEN 1 END), \
+         CAST(COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'returned') THEN total ELSE 0 END), 0) AS SIGNED), \
+         CAST(MAX(created_at) AS CHAR) \
          FROM orders GROUP BY phone ORDER BY MAX(created_at) DESC LIMIT 100",
     )
     .fetch_all(pool)

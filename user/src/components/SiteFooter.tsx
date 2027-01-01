@@ -95,7 +95,7 @@ export function SiteFooter({
         navigation={navigation}
         followTitle={isEn ? 'Connect' : 'যোগাযোগ'}
         socials={socials}
-        year={2026}
+        year={2027}
         registry=""
         legal={legal}
         surface={isDark ? '#0D2218' : '#FBF6EC'}

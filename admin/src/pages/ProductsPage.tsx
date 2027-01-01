@@ -182,8 +182,8 @@ export default function ProductsPage() {
                     Loading products...
                   </td>
                 </tr>
-              ) : (
-                products
+              ) : (() => {
+                const filteredProducts = products
                   .filter((p) => (statusFilter === 'All' ? true : p.status === statusFilter))
                   .filter((p) => {
                     const q = searchQuery.trim().toLowerCase();
@@ -193,8 +193,19 @@ export default function ProductsPage() {
                       (p.name_bn || '').includes(searchQuery.trim()) ||
                       (p.sku || '').toLowerCase().includes(q)
                     );
-                  })
-                  .map((p) => {
+                  });
+                if (filteredProducts.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                        {searchQuery.trim()
+                          ? `No products matching "${searchQuery.trim()}".`
+                          : `No ${statusFilter.toLowerCase()} products found.`}
+                      </td>
+                    </tr>
+                  );
+                }
+                return filteredProducts.map((p) => {
                   const variants = Array.isArray(p.variants) ? p.variants : [];
                   const images = Array.isArray(p.images) ? p.images : [];
                   const prices = variants.map((v) => v.price_bdt);
@@ -309,8 +320,8 @@ export default function ProductsPage() {
                       </td>
                     </tr>
                   );
-                })
-              )}
+                });
+              })()}
             </tbody>
           </table>
         </div>

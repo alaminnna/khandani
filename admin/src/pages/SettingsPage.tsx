@@ -52,7 +52,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: typeof Activity; ownerOnly
 export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabKey>('analytics');
+  const [tab, setTab] = useState<TabKey>('store');
   const [form, setForm] = useState<IntegrationsSettings | null>(null);
   const [dirty, setDirty] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);

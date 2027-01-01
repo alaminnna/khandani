@@ -121,6 +121,10 @@ export function Modal({
 }) {
   const prevFocusRef = React.useRef<HTMLElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -138,14 +142,24 @@ export function Modal({
     };
 
     const focusTimer = window.setTimeout(() => {
-      const list = getFocusable();
-      if (list.length > 0) list[0].focus();
+      // Only move focus on initial open if nothing inside the modal is already focused (e.g. autoFocus)
+      if (dialogRef.current && dialogRef.current.contains(document.activeElement)) {
+        return;
+      }
+      const firstInput = dialogRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])'
+      );
+      if (firstInput && firstInput.offsetParent !== null) {
+        firstInput.focus();
+      } else {
+        dialogRef.current?.focus();
+      }
     }, 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab') {
@@ -175,7 +189,7 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown);
       prevFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === 'undefined') return null;
 
@@ -189,8 +203,9 @@ export function Modal({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         className={cn(
-          'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl',
+          'flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl focus:outline-none',
           wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'
         )}
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}

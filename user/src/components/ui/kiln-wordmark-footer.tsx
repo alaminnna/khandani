@@ -510,7 +510,7 @@ export default function KilnWordmarkFooter({
   navigation = DEFAULT_NAV,
   followTitle = "Connect",
   socials = DEFAULT_SOCIALS,
-  year = 2026,
+  year = 2027,
   registry = "Dhaka ৳60 · Outside ৳120 — Pure Bangladeshi Foods",
   legal = DEFAULT_LEGAL,
   surface = "#11402B",

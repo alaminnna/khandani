@@ -64,18 +64,20 @@ export function CommandPalette({
   }, [open]);
 
   const results = useMemo<SearchResult[]>(() => {
-    const q = query.trim().toLowerCase();
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (hay: string) =>
+      tokens.length === 0 || tokens.every((t) => hay.includes(t));
     const out: SearchResult[] = [];
 
     for (const o of ordersData?.items ?? []) {
       const hay = `${o.order_number} ${o.customer_name} ${o.phone}`.toLowerCase();
-      if (!q || hay.includes(q)) {
+      if (matches(hay)) {
         out.push({
           id: `o-${o.id}`,
           group: 'orders',
           title: `${o.order_number} — ${o.customer_name}`,
           subtitle: `${o.phone} · ${formatBdt(o.total)}`,
-          to: `/orders?search=${encodeURIComponent(o.order_number)}`,
+          to: `/orders/${encodeURIComponent(o.order_number)}`,
           badge: o.status,
         });
       }
@@ -83,14 +85,15 @@ export function CommandPalette({
     }
 
     for (const p of products ?? []) {
-      const hay = `${p.name} ${p.name_bn} ${p.sku}`.toLowerCase();
-      if (!q || hay.includes(q)) {
+      if (p.status === 'Archived') continue;
+      const hay = `${p.name} ${p.name_bn} ${p.sku} ${p.category || ''}`.toLowerCase();
+      if (matches(hay)) {
         out.push({
           id: `p-${p.id}`,
           group: 'products',
           title: isEn ? p.name : p.name_bn || p.name,
           subtitle: `${p.sku} · ${formatBdt(p.base_price_bdt)}`,
-          to: '/products',
+          to: `/products/${p.id}`,
           badge: p.status,
         });
       }
@@ -99,7 +102,7 @@ export function CommandPalette({
 
     for (const c of customers ?? []) {
       const hay = `${c.name} ${c.phone}`.toLowerCase();
-      if (!q || hay.includes(q)) {
+      if (matches(hay)) {
         out.push({
           id: `c-${c.phone}`,
           group: 'customers',

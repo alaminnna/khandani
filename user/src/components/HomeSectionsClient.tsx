@@ -171,7 +171,7 @@ export function HomeSectionsClient({
                   <p className="text-[11px] text-[#5B6056] truncate mt-0.5">
                     {cat.product_count && cat.product_count > 0
                       ? isEn
-                        ? `${cat.product_count} item(s)`
+                        ? `${cat.product_count} ${cat.product_count === 1 ? 'item' : 'items'}`
                         : `${cat.product_count}টি পণ্য`
                       : isEn
                       ? 'Restocking soon'

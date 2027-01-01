@@ -121,14 +121,23 @@ export const BD_GEO_PLACES: GeoPlace[] = [
 ];
 
 export function resolveZoneByQuery(query: string): GeoPlace | null {
-  const q = query.trim().toLowerCase();
+  const raw = query.trim();
+  const q = raw.toLowerCase();
   if (!q) return null;
   return (
     BD_GEO_PLACES.find(
       (p) =>
+        p.name_en.toLowerCase() === q ||
+        p.name_bn === raw
+    ) ||
+    BD_GEO_PLACES.find(
+      (p) =>
         p.name_en.toLowerCase().includes(q) ||
-        p.name_bn.includes(query.trim())
-    ) || null
+        q.includes(p.name_en.toLowerCase()) ||
+        p.name_bn.includes(raw) ||
+        raw.includes(p.name_bn)
+    ) ||
+    null
   );
 }
 

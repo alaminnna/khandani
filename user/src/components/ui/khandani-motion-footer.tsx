@@ -254,7 +254,7 @@ export function KhandaniMotionFooter({ className = '' }: { className?: string })
       <div className="relative z-20 mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 border-t border-[#E3B341]/15 px-5 py-5 text-[11px] font-bn text-[#FBF6EC]/70">
         <span className="inline-flex items-center gap-1.5">
           <MapPin className="h-3.5 w-3.5 text-[#E3B341]" />
-          © 2026 Khandani Foods · Dhaka, Bangladesh
+          © 2027 Khandani Foods · Dhaka, Bangladesh
         </span>
         <span className="text-[#E3B341]/90 font-semibold">
           Cash on Delivery · ঢাকার ভিতরে ৳60 / বাইরে ৳120

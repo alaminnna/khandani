@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -20,7 +21,7 @@ import { formatBdt, formatDateTime, formatRelativeTime } from '@/lib/utils';
 import type { OrderStatus } from '@/types/api';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
-import { Badge, Card, Skeleton, StatusBadge } from '@/components/ui/primitives';
+import { Badge, Card, Label, Modal, Skeleton, StatusBadge, Textarea } from '@/components/ui/primitives';
 
 function areaLabel(area: string | undefined, isEn: boolean): string {
   if (area === 'inside_dhaka') return isEn ? 'Inside Dhaka' : 'ঢাকার ভিতরে';
@@ -34,6 +35,8 @@ export default function OrderDetailPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const isEn = useIsEn();
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   const {
     data: order,
@@ -71,6 +74,8 @@ export default function OrderDetailPage() {
           ? `Order updated to ${nextStatus}`
           : `অর্ডার স্ট্যাটাস আপডেট হয়েছে (${nextStatus})`
       );
+      setCancelModalOpen(false);
+      setCancelReason('');
       invalidate();
     },
   });
@@ -324,14 +329,84 @@ export default function OrderDetailPage() {
                   size="sm"
                   variant="destructive"
                   disabled={statusMut.isPending}
-                  onClick={() => statusMut.mutate('cancelled')}
+                  onClick={() => setCancelModalOpen(true)}
                 >
                   <Ban className="h-3.5 w-3.5" />
                   {isEn ? 'Cancel Order' : 'বাতিল করুন'}
                 </Button>
               )}
+              {(order.status === 'cancelled' || order.status === 'returned') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('pending')}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {isEn ? 'Restore to Pending' : 'পেন্ডিং-এ ফিরিয়ে আনুন'}
+                </Button>
+              )}
+              {order.status === 'delivered' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutate('returned')}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {isEn ? 'Mark Returned' : 'রিটার্নড'}
+                </Button>
+              )}
             </div>
+            {(order.status === 'cancelled' || order.status === 'returned') && (
+              <p className="text-xs text-muted-foreground">
+                {isEn
+                  ? 'Variant stock was restored on cancellation. Restoring to Pending will hold it back in the active queue.'
+                  : 'বাতিল করার পর স্টক ফেরত দেওয়া হয়েছে। পেন্ডিং-এ ফিরিয়ে আনলে এটি সক্রিয় অর্ডারে যুক্ত হবে।'}
+              </p>
+            )}
           </Card>
+
+          {cancelModalOpen && (
+            <Modal
+              open
+              onClose={() => setCancelModalOpen(false)}
+              title={isEn ? `Cancel ${order.order_number}?` : `${order.order_number} বাতিল করবেন?`}
+            >
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  {isEn
+                    ? 'This will cancel the order and automatically restore variant stock for its items.'
+                    : 'অর্ডারটি বাতিল হলে এর প্রতিটি পণ্যের স্টক স্বয়ংক্রিয়ভাবে ফেরত দেওয়া হবে।'}
+                </p>
+                <div className="space-y-1.5">
+                  <Label>{isEn ? 'Reason (optional)' : 'বাতিলের কারণ (ঐচ্ছিক)'}</Label>
+                  <Textarea
+                    rows={2}
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder={isEn ? 'Customer requested cancellation...' : 'গ্রাহক বাতিল করতে বলেছেন...'}
+                  />
+                </div>
+                <div className="flex justify-end gap-2 border-t border-border pt-3">
+                  <Button type="button" variant="outline" onClick={() => setCancelModalOpen(false)}>
+                    {isEn ? 'Keep Order' : 'রাখুন'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={statusMut.isPending}
+                    onClick={() => statusMut.mutate('cancelled')}
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    {statusMut.isPending
+                      ? isEn ? 'Cancelling...' : 'বাতিল হচ্ছে...'
+                      : isEn ? 'Confirm Cancel' : 'বাতিল নিশ্চিত করুন'}
+                  </Button>
+                </div>
+              </div>
+            </Modal>
+          )}
 
           {/* Status Timeline */}
           <Card className="p-5 space-y-3 print:hidden">
