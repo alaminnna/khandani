@@ -316,12 +316,15 @@ export const adminApi = {
       Array<{
         id: string;
         product_id: string;
+        product_name?: string;
         author_name: string;
         phone: string;
         rating: number;
         body: string;
         status: 'pending' | 'approved' | 'rejected';
         admin_reply?: string | null;
+        verified_buyer?: boolean;
+        created_at?: string;
       }>
     >('/admin/reviews'),
   updateReview: (id: string, patch: { status?: string; admin_reply?: string }) =>

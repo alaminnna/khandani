@@ -76,7 +76,7 @@ export default async function ProductDetailPage({
   ]);
   if (!data) notFound();
 
-  const { product, related } = data;
+  const { product, related, reviews_summary } = data;
   const minPrice = Math.min(...product.variants.map((v) => v.price_bdt));
   const maxPrice = Math.max(...product.variants.map((v) => v.price_bdt));
   const productUrl = `${settings.canonical_domain}/products/${product.slug}`;
@@ -97,6 +97,17 @@ export default async function ProductDetailPage({
     category: product.category,
     brand: { '@type': 'Brand', name: 'Khandani Food' },
     variesBy: ['https://schema.org/size'],
+    ...(reviews_summary && reviews_summary.count > 0
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: Number(reviews_summary.average.toFixed(1)),
+            reviewCount: reviews_summary.count,
+            bestRating: 5,
+            worstRating: 1,
+          },
+        }
+      : {}),
     hasVariant: product.variants.map((v) => {
       const variantWeightKg = estimateVariantWeightKg(v.size);
       const quoteInside = calculateDeliveryQuote('inside_dhaka', variantWeightKg, v.price_bdt);
@@ -168,7 +179,7 @@ export default async function ProductDetailPage({
         <span className="text-foreground font-semibold">{product.name_bn}</span>
       </nav>
 
-      <ProductDetailClient product={product} settings={settings} />
+      <ProductDetailClient product={product} settings={settings} reviewsSummary={reviews_summary} />
 
       <ProductReviews slug={product.slug} />
 

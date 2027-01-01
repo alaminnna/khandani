@@ -14,6 +14,7 @@ import {
   Share2,
   ShieldCheck,
   ShoppingBag,
+  Star,
   Truck,
   X,
   ArrowRight,
@@ -31,9 +32,11 @@ import { playFeedback } from '@/lib/feedback';
 export function ProductDetailClient({
   product,
   settings,
+  reviewsSummary,
 }: {
   product: Product;
   settings: PublicSettings;
+  reviewsSummary?: { count: number; average: number };
 }) {
   const router = useRouter();
   const lang = useLangStore((s) => s.lang);
@@ -366,6 +369,32 @@ export function ProductDetailClient({
                 </svg>
               </span>
             </h1>
+            {reviewsSummary && reviewsSummary.count > 0 && (
+              <a
+                href="#reviews"
+                className="mt-2 inline-flex items-center gap-1.5 text-xs font-bn font-semibold text-foreground/85 hover:text-[#A36F0D] transition-colors"
+              >
+                <span className="inline-flex items-center gap-0.5 text-[#D9A441]">
+                  {Array.from({ length: 5 }).map((_, i) => (
+                    <Star
+                      key={i}
+                      className={cn(
+                        'h-3.5 w-3.5',
+                        i < Math.round(reviewsSummary.average)
+                          ? 'fill-current'
+                          : 'text-muted-foreground/30'
+                      )}
+                    />
+                  ))}
+                </span>
+                <span className="tabular-nums font-bold">
+                  {reviewsSummary.average.toFixed(1)}
+                </span>
+                <span className="text-muted-foreground">
+                  ({reviewsSummary.count} {isEn ? 'review(s)' : 'টি রিভিউ'})
+                </span>
+              </a>
+            )}
             <p className="mt-2 font-bn text-sm font-medium text-[#5B6056]">
               {isEn ? `${product.category} · ${product.variants.map((v) => v.size).join(' / ')}` : product.variants.map((v) => v.size).join(' · ')}
             </p>

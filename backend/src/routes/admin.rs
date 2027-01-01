@@ -1101,18 +1101,57 @@ pub async fn list_reviews(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _c = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i8, String, String, Option<String>)>(
-        "SELECT id, product_id, author_name, phone, rating, body, status, admin_reply FROM reviews ORDER BY created_at DESC LIMIT 100",
+    let rows = sqlx::query_as::<_, (String, String, Option<String>, String, String, i8, String, String, Option<String>, String)>(
+        "SELECT r.id, r.product_id, p.name, r.author_name, r.phone, r.rating, r.body, r.status, r.admin_reply, CAST(r.created_at AS CHAR) \
+         FROM reviews r LEFT JOIN products p ON p.id = r.product_id \
+         ORDER BY r.created_at DESC LIMIT 200",
     )
     .fetch_all(pool)
     .await
     .map_err(db_err)?;
-    let items: Vec<Value> = rows
-        .into_iter()
-        .map(|(id, product_id, author_name, phone, rating, body, status, admin_reply)| {
-            json!({ "id": id, "product_id": product_id, "author_name": author_name, "phone": phone, "rating": rating, "body": body, "status": status, "admin_reply": admin_reply })
-        })
-        .collect();
+    let mut items: Vec<Value> = Vec::with_capacity(rows.len());
+    for (id, product_id, product_name, author_name, phone, rating, body, status, admin_reply, created_at) in rows {
+        let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        let phone_tail = if digits.len() >= 11 {
+            digits[digits.len() - 11..].to_string()
+        } else {
+            digits
+        };
+        let verified_buyer = if phone_tail.len() == 11 {
+            sqlx::query_as::<_, (i64,)>(
+                "SELECT COUNT(*) FROM orders o \
+                 JOIN order_items oi ON oi.order_id = o.id \
+                 JOIN product_variants pv ON pv.id = oi.variant_id \
+                 WHERE RIGHT(REPLACE(REPLACE(REPLACE(o.phone, ' ', ''), '-', ''), '+', ''), 11) = ? \
+                   AND LOWER(o.status) = 'delivered' \
+                   AND pv.product_id = ? \
+                 LIMIT 1",
+            )
+            .bind(&phone_tail)
+            .bind(&product_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .map(|(c,)| c > 0)
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        items.push(json!({
+            "id": id,
+            "product_id": product_id,
+            "product_name": product_name.unwrap_or_default(),
+            "author_name": author_name,
+            "phone": phone,
+            "rating": rating,
+            "body": body,
+            "status": status,
+            "admin_reply": admin_reply,
+            "verified_buyer": verified_buyer,
+            "created_at": created_at.replace(' ', "T") + "Z",
+        }));
+    }
     Ok(Json(json!(items)))
 }
 
@@ -1146,14 +1185,34 @@ pub async fn patch_review(
             .map_err(db_err)?;
     }
     if let Some(rep) = &body.admin_reply {
-        sqlx::query("UPDATE reviews SET admin_reply = ? WHERE id = ?")
-            .bind(rep)
-            .bind(&id)
-            .execute(pool)
-            .await
-            .map_err(db_err)?;
+        let trimmed = rep.trim();
+        if trimmed.is_empty() {
+            sqlx::query("UPDATE reviews SET admin_reply = NULL WHERE id = ?")
+                .bind(&id)
+                .execute(pool)
+                .await
+                .map_err(db_err)?;
+        } else {
+            sqlx::query("UPDATE reviews SET admin_reply = ? WHERE id = ?")
+                .bind(trimmed)
+                .bind(&id)
+                .execute(pool)
+                .await
+                .map_err(db_err)?;
+        }
     }
+    let p_slug: Option<String> = sqlx::query_scalar(
+        "SELECT p.slug FROM reviews r JOIN products p ON p.id = r.product_id WHERE r.id = ? LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     state.invalidate_bootstrap_cache().await;
+    if let Some(slug) = p_slug {
+        spawn_next_revalidate(&state, vec![format!("/products/{slug}")], vec!["products".into(), format!("product-{slug}")]);
+    }
     write_audit(pool, &claims, "update", &format!("reviews/{id}"), json!({ "status": body.status })).await;
     Ok(Json(json!({ "updated": true, "id": id })))
 }
@@ -1165,12 +1224,23 @@ pub async fn delete_review(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    let p_slug: Option<String> = sqlx::query_scalar(
+        "SELECT p.slug FROM reviews r JOIN products p ON p.id = r.product_id WHERE r.id = ? LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     sqlx::query("DELETE FROM reviews WHERE id = ?")
         .bind(&id)
         .execute(pool)
         .await
         .map_err(db_err)?;
     state.invalidate_bootstrap_cache().await;
+    if let Some(slug) = p_slug {
+        spawn_next_revalidate(&state, vec![format!("/products/{slug}")], vec!["products".into(), format!("product-{slug}")]);
+    }
     write_audit(pool, &claims, "delete", &format!("reviews/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true, "id": id })))
 }

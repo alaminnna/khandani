@@ -216,16 +216,30 @@ pub async fn get_product_reviews(
 
     let mut dist = [0i64; 6];
     let mut sum = 0i64;
+    let mut verified_count = 0i64;
     let mut items: Vec<Value> = Vec::with_capacity(rows.len());
     for (id, author_name, phone, rating, body, admin_reply, created_at) in rows {
         let r = rating.clamp(1, 5) as usize;
         dist[r] += 1;
         sum += r as i64;
-        let verified = if !phone.trim().is_empty() {
+        let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+        let phone_tail = if digits.len() >= 11 {
+            digits[digits.len() - 11..].to_string()
+        } else {
+            digits
+        };
+        let verified = if phone_tail.len() == 11 {
             sqlx::query_as::<_, (i64,)>(
-                "SELECT COUNT(*) FROM orders WHERE phone = ? AND status = 'delivered' LIMIT 1",
+                "SELECT COUNT(*) FROM orders o \
+                 JOIN order_items oi ON oi.order_id = o.id \
+                 JOIN product_variants pv ON pv.id = oi.variant_id \
+                 WHERE RIGHT(REPLACE(REPLACE(REPLACE(o.phone, ' ', ''), '-', ''), '+', ''), 11) = ? \
+                   AND LOWER(o.status) = 'delivered' \
+                   AND pv.product_id = ? \
+                 LIMIT 1",
             )
-            .bind(phone.trim())
+            .bind(&phone_tail)
+            .bind(&pid)
             .fetch_optional(pool)
             .await
             .ok()
@@ -235,6 +249,9 @@ pub async fn get_product_reviews(
         } else {
             false
         };
+        if verified {
+            verified_count += 1;
+        }
         items.push(json!({
             "id": id,
             "author_name": author_name,
@@ -255,6 +272,7 @@ pub async fn get_product_reviews(
             "items": items,
             "summary": {
                 "count": count,
+                "verified_count": verified_count,
                 "average": average,
                 "distribution": {
                     "1": dist[1], "2": dist[2], "3": dist[3], "4": dist[4], "5": dist[5]

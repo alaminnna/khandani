@@ -22,8 +22,24 @@ interface PublicReview {
 
 interface ReviewSummary {
   count: number;
+  verified_count?: number;
   average: number;
   distribution: Record<string, number>;
+}
+
+function formatReviewDate(iso: string, isEn: boolean): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return d.toLocaleDateString(isEn ? 'en-GB' : 'bn-BD', {
+      timeZone: 'Asia/Dhaka',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
 }
 
 export function ProductReviews({ slug }: { slug: string }) {
@@ -31,6 +47,7 @@ export function ProductReviews({ slug }: { slug: string }) {
   const [items, setItems] = useState<PublicReview[]>([]);
   const [summary, setSummary] = useState<ReviewSummary>({
     count: 0,
+    verified_count: 0,
     average: 0,
     distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
   });
@@ -39,7 +56,7 @@ export function ProductReviews({ slug }: { slug: string }) {
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [rating, setRating] = useState(5);
+  const [rating, setRating] = useState(0);
   const [body, setBody] = useState('');
   const [website, setWebsite] = useState(''); // honeypot
   const [submitting, setSubmitting] = useState(false);
@@ -68,6 +85,10 @@ export function ProductReviews({ slug }: { slug: string }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (rating < 1 || rating > 5) {
+      toast.error(isEn ? 'Please select a star rating (1–5)' : 'অনুগ্রহ করে ১–৫ স্টার রেটিং নির্বাচন করুন');
+      return;
+    }
     if (name.trim().length < 2) {
       toast.error(isEn ? 'Please enter your name' : 'অনুগ্রহ করে আপনার নাম লিখুন');
       return;
@@ -101,7 +122,7 @@ export function ProductReviews({ slug }: { slug: string }) {
       setName('');
       setPhone('');
       setBody('');
-      setRating(5);
+      setRating(0);
       setFormOpen(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to submit review');
@@ -109,6 +130,11 @@ export function ProductReviews({ slug }: { slug: string }) {
       setSubmitting(false);
     }
   };
+
+  const verifiedCount =
+    typeof summary.verified_count === 'number'
+      ? summary.verified_count
+      : items.filter((r) => r.verified_buyer).length;
 
   return (
     <section
@@ -120,15 +146,19 @@ export function ProductReviews({ slug }: { slug: string }) {
           <h2 className="text-xl sm:text-2xl font-bold text-foreground">
             {isEn ? 'Customer Reviews' : 'গ্রাহকদের রিভিউ'}
           </h2>
-          <p className="text-xs sm:text-sm text-muted-foreground">
-            {summary.count > 0
-              ? isEn
-                ? `${summary.average.toFixed(1)} average from ${summary.count} verified review(s)`
-                : `${summary.count}টি যাচাইকৃত রিভিউ — গড় ${summary.average.toFixed(1)} / ৫`
-              : isEn
-              ? 'Be the first to share your experience.'
-              : 'প্রথম রিভিউটি লিখে আপনার অভিজ্ঞতা শেয়ার করুন।'}
-          </p>
+          {loading ? (
+            <div className="mt-1.5 h-4 w-52 animate-pulse rounded bg-muted" />
+          ) : (
+            <p className="text-xs sm:text-sm text-muted-foreground">
+              {summary.count > 0
+                ? isEn
+                  ? `${summary.average.toFixed(1)} average from ${summary.count} review(s)${verifiedCount > 0 ? ` · ${verifiedCount} verified buyer(s)` : ''}`
+                  : `${summary.count}টি রিভিউ — গড় ${summary.average.toFixed(1)} / ৫${verifiedCount > 0 ? ` · ${verifiedCount}জন ভেরিফায়েড ক্রেতা` : ''}`
+                : isEn
+                ? 'Be the first to share your experience.'
+                : 'প্রথম রিভিউটি লিখে আপনার অভিজ্ঞতা শেয়ার করুন।'}
+            </p>
+          )}
         </div>
 
         <button
@@ -163,7 +193,7 @@ export function ProductReviews({ slug }: { slug: string }) {
         >
           <div className="space-y-1.5">
             <label className="text-xs font-semibold text-foreground block">
-              {isEn ? 'Your Rating' : 'আপনার রেটিং'}
+              {isEn ? 'Your Rating *' : 'আপনার রেটিং *'}
             </label>
             <div className="flex items-center gap-1">
               {[1, 2, 3, 4, 5].map((n) => (
@@ -171,6 +201,7 @@ export function ProductReviews({ slug }: { slug: string }) {
                   key={n}
                   type="button"
                   aria-label={`${n} star`}
+                  aria-pressed={rating === n}
                   onClick={() => setRating(n)}
                   className="p-1 active:scale-95 transition-transform"
                 >
@@ -182,6 +213,11 @@ export function ProductReviews({ slug }: { slug: string }) {
                   />
                 </button>
               ))}
+              {rating === 0 && (
+                <span className="ml-2 text-[11px] text-muted-foreground">
+                  {isEn ? 'Tap to rate' : 'রেটিং দিতে ট্যাপ করুন'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -311,6 +347,11 @@ export function ProductReviews({ slug }: { slug: string }) {
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
                         <ShieldCheck className="h-3 w-3" />
                         {isEn ? 'Verified Buyer' : 'ভেরিফায়েড ক্রেতা'}
+                      </span>
+                    )}
+                    {r.created_at && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatReviewDate(r.created_at, isEn)}
                       </span>
                     )}
                   </div>
