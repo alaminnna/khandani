@@ -482,10 +482,10 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
         <main
           className={cn(
-            'flex-1 animate-adm-in',
+            'flex-1',
             isWhatsAppRoute
               ? 'flex min-h-0 flex-col overflow-hidden p-2 sm:p-3 lg:p-4 pb-[calc(58px+env(safe-area-inset-bottom,0px)+8px)] lg:pb-4'
-              : 'p-4 sm:p-6 lg:p-7'
+              : 'animate-adm-in p-4 sm:p-6 lg:p-7'
           )}
           key={location.pathname}
         >

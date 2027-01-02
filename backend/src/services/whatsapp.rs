@@ -825,7 +825,7 @@ pub async fn build_order_template_vars(pool: &MySqlPool, order_id: &str) -> Opti
     vars.insert("tracking", tracking.unwrap_or_else(|| "Pending".to_string()));
     vars.insert("eta", eta.to_string());
     vars.insert("address", address);
-    vars.insert("shop_phone", "+880 1700-000000".to_string());
+    vars.insert("shop_phone", "+880 1896-315082".to_string());
 
     Some((order_number, normalize_wa_phone(&phone), vars))
 }

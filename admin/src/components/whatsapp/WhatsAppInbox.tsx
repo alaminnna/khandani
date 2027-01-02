@@ -217,6 +217,36 @@ export function WhatsAppInbox({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const touchStartXRef = useRef<number | null>(null);
 
+  const [mobileVp, setMobileVp] = useState<{ top: number; height: number } | null>(null);
+
+  useEffect(() => {
+    if (mobileView !== 'thread' || typeof window === 'undefined') {
+      setMobileVp(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const sync = () => {
+      if (window.innerWidth >= 1024) {
+        setMobileVp(null);
+        return;
+      }
+      setMobileVp({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.round(vv.height),
+      });
+    };
+    sync();
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      vv.removeEventListener('resize', sync);
+      vv.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [mobileView]);
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -463,6 +493,11 @@ export function WhatsAppInbox({
 
   return (
     <Card
+      style={
+        mobileView === 'thread' && mobileVp
+          ? { top: mobileVp.top, height: mobileVp.height, bottom: 'auto' }
+          : undefined
+      }
       className={cn(
         'flex flex-1 min-h-0 flex-col overflow-hidden border-[#ded6c5] dark:border-[#24342c] shadow-sm',
         mobileView === 'thread'
@@ -792,7 +827,7 @@ export function WhatsAppInbox({
                       <div key={m.id} className={cn('flex', out ? 'justify-end' : 'justify-start')}>
                         <div
                           className={cn(
-                            'max-w-[84%] sm:max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.48] shadow-sm space-y-1 motion-safe:transition-transform',
+                            'max-w-[78%] sm:max-w-[65%] rounded-2xl px-3 py-2 text-[13px] leading-[1.45] shadow-sm space-y-1 motion-safe:transition-transform',
                             out
                               ? 'bg-[#0d4a36] text-[#faf7f0] rounded-br-sm dark:bg-[#156147]'
                               : 'bg-white text-[#1f2924] border border-[#e6dfd1] rounded-bl-sm dark:bg-[#1b2822] dark:text-[#eef3ef] dark:border-[#2a3b33]'

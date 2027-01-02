@@ -865,7 +865,7 @@ pub async fn preview_template(
             sample.insert("tracking", "SF123456".to_string());
             sample.insert("eta", "1–2 days".to_string());
             sample.insert("address", "Dhanmondi, Dhaka".to_string());
-            sample.insert("shop_phone", "+880 1700-000000".to_string());
+            sample.insert("shop_phone", "+880 1896-315082".to_string());
             sample
         }
     };
