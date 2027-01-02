@@ -27,6 +27,56 @@ fn verify_owner_admin(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (
     require_owner(headers, jwt_secret)
 }
 
+#[derive(Deserialize, Default)]
+pub struct EventsQuery {
+    pub token: Option<String>,
+}
+
+/// Server-Sent Events stream for realtime WhatsApp updates (messages, status ticks,
+/// handoffs, presence, 15s keep-alive heartbeat).
+pub async fn stream_events(
+    headers: HeaderMap,
+    Query(q): Query<EventsQuery>,
+    State(state): State<AppState>,
+) -> Result<
+    axum::response::sse::Sse<
+        impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
+    >,
+    (StatusCode, Json<Value>),
+> {
+    let mut auth_headers = headers.clone();
+    if !auth_headers.contains_key(axum::http::header::AUTHORIZATION) {
+        if let Some(tok) = q.token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(hv) = axum::http::HeaderValue::from_str(&format!("Bearer {tok}")) {
+                auth_headers.insert(axum::http::header::AUTHORIZATION, hv);
+            }
+        }
+    }
+    let _claims = verify_admin(&auth_headers, &state.config.jwt_secret)?;
+
+    let rx = state.wa_engine.subscribe_events();
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(json_str) => {
+                    return Some((
+                        Ok(axum::response::sse::Event::default().data(json_str)),
+                        rx,
+                    ));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Ok(axum::response::sse::Sse::new(stream).keep_alive(
+        axum::response::sse::KeepAlive::new()
+            .interval(std::time::Duration::from_secs(15))
+            .text("heartbeat"),
+    ))
+}
+
 fn db_err<E: std::fmt::Display>(e: E) -> (StatusCode, Json<Value>) {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -559,6 +609,10 @@ pub async fn resolve_conversation(
         json!({}),
     )
     .await;
+    state.wa_engine.emit_event(
+        "conversation",
+        json!({ "conversation_id": id, "bot_paused": false }),
+    );
     Ok(Json(json!({ "ok": true, "bot_paused": false })))
 }
 
@@ -679,6 +733,11 @@ pub async fn send_message(
             ("queued", Some(e))
         }
     };
+
+    state.wa_engine.emit_event(
+        "message",
+        json!({ "conversation_id": conv_id, "message_id": msg_id, "direction": "outbound", "status": status }),
+    );
 
     Ok(Json(json!({
         "id": msg_id,

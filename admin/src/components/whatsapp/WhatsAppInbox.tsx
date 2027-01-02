@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   ArrowLeft,
   Bot,
+  Check,
   CheckCheck,
   CheckCircle2,
   Clock,
@@ -162,13 +163,31 @@ function formatCount(n: number, isEn: boolean): string {
 
 export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [mobileView, setMobileView] = useState<'list' | 'thread'>('list');
+  const activeId = searchParams.get('chat');
+  const setActiveId = (id: string | null) => {
+    const params = new URLSearchParams(searchParams);
+    if (id) params.set('chat', id);
+    else params.delete('chat');
+    params.set('tab', 'inbox');
+    setSearchParams(params, { replace: true });
+  };
+  const [mobileView, setMobileView] = useState<'list' | 'thread'>(activeId ? 'thread' : 'list');
   const [infoOpen, setInfoOpen] = useState(false);
 
-  const [draft, setDraft] = useState('');
+  // Per-thread isolated drafts so switching conversations never leaks text
+  const [draftsByConv, setDraftsByConv] = useState<Record<string, string>>({});
+  const draft = activeId ? draftsByConv[activeId] || '' : '';
+  const setDraft = (val: string | ((prev: string) => string)) => {
+    const key = activeId || '__none__';
+    setDraftsByConv((prev) => {
+      const cur = prev[key] || '';
+      const next = typeof val === 'function' ? val(cur) : val;
+      return { ...prev, [key]: next };
+    });
+  };
   const [msgType, setMsgType] = useState<'text' | 'image' | 'document' | 'location'>('text');
   const [mediaUrl, setMediaUrl] = useState('');
   const [showAttach, setShowAttach] = useState(false);
@@ -244,15 +263,30 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
     },
   });
 
-  const { data: convs = [], isLoading: convsLoading } = useQuery({
-    queryKey: ['wa-convs', search, filter],
-    queryFn: () => adminApi.getWaConversations({ search: search || undefined, filter }),
-    refetchInterval: 15_000,
+  const { data: rawConvs = [], isLoading: convsLoading } = useQuery({
+    queryKey: ['wa-convs', filter],
+    queryFn: () => adminApi.getWaConversations({ filter }),
+    refetchInterval: 20_000,
+    placeholderData: (prev) => prev,
   });
 
+  const convs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rawConvs;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return rawConvs.filter((c) => {
+      const hay = `${c.customer_name || ''} ${c.phone || ''} ${c.latest_order_number || ''} ${c.last_message_preview || ''}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [rawConvs, search]);
+
   const active: Conv | null = useMemo(
-    () => convs.find((c) => c.id === activeId) || (mobileView === 'list' ? convs[0] : null) || null,
-    [convs, activeId, mobileView]
+    () =>
+      rawConvs.find((c) => c.id === activeId) ||
+      convs.find((c) => c.id === activeId) ||
+      (mobileView === 'list' ? convs[0] : null) ||
+      null,
+    [rawConvs, convs, activeId, mobileView]
   );
 
   const {
@@ -770,7 +804,10 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                                 <AlertCircle className="h-3 w-3" /> {isEn ? 'Retry' : 'পুনরায়'}
                               </button>
                             )}
-                            {out && (m.status === 'sent' || m.status === 'delivered') && (
+                            {out && m.status === 'sent' && (
+                              <Check className="h-3.5 w-3.5 opacity-85" />
+                            )}
+                            {out && m.status === 'delivered' && (
                               <CheckCheck className="h-3.5 w-3.5 opacity-90" />
                             )}
                             {out && m.status === 'read' && (

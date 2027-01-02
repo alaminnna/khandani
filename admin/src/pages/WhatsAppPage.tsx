@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -18,7 +19,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { adminApi } from '@/lib/api';
+import { adminApi, BASE_URL, USE_MOCKS } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { useIsEn } from '@/stores/langStore';
@@ -27,6 +28,7 @@ import { Badge, Card, Input, Label, Modal, Skeleton, Textarea } from '@/componen
 import { WhatsAppInbox } from '@/components/whatsapp/WhatsAppInbox';
 
 type TabKey = 'connection' | 'inbox' | 'templates' | 'rules' | 'queue' | 'health';
+const VALID_TABS: TabKey[] = ['connection', 'inbox', 'templates', 'rules', 'queue', 'health'];
 
 const VAR_CHIPS = [
   '{name}',
@@ -45,7 +47,75 @@ export default function WhatsAppPage() {
   const isEn = useIsEn();
   const qc = useQueryClient();
   const isOwner = useAuthStore((s) => s.user?.role === 'owner');
-  const [tab, setTab] = useState<TabKey>('connection');
+  const token = useAuthStore((s) => s.token);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as TabKey | null;
+  const tab: TabKey = urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'connection';
+  const [liveState, setLiveState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
+
+  const setTab = (next: TabKey) => {
+    const params = new URLSearchParams(searchParams);
+    params.set('tab', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  useEffect(() => {
+    if (!token || USE_MOCKS) return;
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+    let attempt = 0;
+
+    const connect = () => {
+      if (cancelled) return;
+      setLiveState(attempt === 0 ? 'connecting' : 'reconnecting');
+      const url = `${BASE_URL}/admin/whatsapp/events?token=${encodeURIComponent(token)}`;
+      es = new EventSource(url);
+      es.onopen = () => {
+        attempt = 0;
+        setLiveState('live');
+      };
+      es.onmessage = (ev) => {
+        if (!ev.data || ev.data === 'heartbeat') return;
+        try {
+          const parsed = JSON.parse(ev.data) as {
+            type?: string;
+            data?: { conversation_id?: string };
+          };
+          if (parsed.type === 'message' || parsed.type === 'conversation') {
+            qc.invalidateQueries({ queryKey: ['wa-convs'] });
+            qc.invalidateQueries({ queryKey: ['wa-summary'] });
+            qc.invalidateQueries({ queryKey: ['wa-queue'] });
+            if (parsed.data?.conversation_id) {
+              qc.invalidateQueries({ queryKey: ['wa-msgs', parsed.data.conversation_id] });
+            }
+          } else if (parsed.type === 'status') {
+            qc.invalidateQueries({ queryKey: ['wa-queue'] });
+            qc.invalidateQueries({ queryKey: ['wa-msgs'] });
+          } else if (parsed.type === 'presence') {
+            qc.invalidateQueries({ queryKey: ['wa-session'] });
+            qc.invalidateQueries({ queryKey: ['wa-summary'] });
+          }
+        } catch {
+          // ignore malformed keep-alive frames
+        }
+      };
+      es.onerror = () => {
+        es?.close();
+        if (cancelled) return;
+        setLiveState('reconnecting');
+        const delay = Math.min(15_000, 1500 * Math.pow(1.6, attempt++));
+        retryTimer = setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      es?.close();
+    };
+  }, [token, qc]);
 
   const tabs: Array<{ key: TabKey; en: string; bn: string; icon: typeof Wifi }> = [
     { key: 'connection', en: 'Connection', bn: 'কানেকশন', icon: Wifi },
@@ -77,6 +147,28 @@ export default function WhatsAppPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+              liveState === 'live'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            )}
+          >
+            <span
+              className={cn(
+                'h-2 w-2 rounded-full',
+                liveState === 'live' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              )}
+            />
+            {liveState === 'live'
+              ? isEn
+                ? 'Live'
+                : 'লাইভ'
+              : isEn
+              ? 'Reconnecting…'
+              : 'পুনঃসংযোগ…'}
+          </span>
           <Badge variant={summary?.status === 'connected' ? 'success' : 'warning'}>
             {summary?.status === 'connected'
               ? isEn

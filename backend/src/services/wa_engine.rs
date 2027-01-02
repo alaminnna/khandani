@@ -4,7 +4,7 @@ use std::time::Duration;
 use base64::Engine;
 use qrcode::{render::svg, QrCode};
 use sqlx::MySqlPool;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{broadcast, Mutex, Notify};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 use uuid::Uuid;
@@ -42,6 +42,7 @@ pub struct WaEngineManager {
     code_notify: Arc<Notify>,
     latest_qr: Arc<Mutex<Option<String>>>,
     latest_code: Arc<Mutex<Option<String>>>,
+    events_tx: broadcast::Sender<String>,
 }
 
 impl Default for WaEngineManager {
@@ -52,6 +53,7 @@ impl Default for WaEngineManager {
 
 impl WaEngineManager {
     pub fn new() -> Self {
+        let (events_tx, _) = broadcast::channel(128);
         Self {
             inner: Mutex::new(None),
             send_lock: Mutex::new(()),
@@ -59,7 +61,22 @@ impl WaEngineManager {
             code_notify: Arc::new(Notify::new()),
             latest_qr: Arc::new(Mutex::new(None)),
             latest_code: Arc::new(Mutex::new(None)),
+            events_tx,
         }
+    }
+
+    pub fn emit_event(&self, event_type: &str, payload: serde_json::Value) {
+        let msg = serde_json::json!({
+            "type": event_type,
+            "ts": chrono::Utc::now().to_rfc3339(),
+            "data": payload,
+        })
+        .to_string();
+        let _ = self.events_tx.send(msg);
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<String> {
+        self.events_tx.subscribe()
     }
 
     pub async fn is_running(&self) -> bool {
@@ -719,11 +736,16 @@ async fn handle_wa_event(
                 "WhatsApp connected (phone: {:?}, display_name: {:?})",
                 phone_number, push_name
             );
-            if let Some(engine) = engine_for_flush {
+            if let Some(engine) = engine_for_flush.as_ref() {
+                engine.emit_event(
+                    "presence",
+                    serde_json::json!({ "status": "connected", "phone_number": phone_number, "display_name": push_name }),
+                );
+                let engine_clone = engine.clone();
                 let pool_flush = pool.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    engine.flush_queued_messages(&pool_flush).await;
+                    engine_clone.flush_queued_messages(&pool_flush).await;
                 });
             }
         }
@@ -733,6 +755,9 @@ async fn handle_wa_event(
             )
             .execute(&pool)
             .await;
+            if let Some(engine) = engine_for_flush.as_ref() {
+                engine.emit_event("presence", serde_json::json!({ "status": "disconnected" }));
+            }
         }
         Event::LoggedOut(_) => {
             TiDbWaBackend::clear_session_in_tidb(&pool, PRIMARY_SESSION_ID).await;
@@ -742,6 +767,9 @@ async fn handle_wa_event(
             )
             .execute(&pool)
             .await;
+            if let Some(engine) = engine_for_flush.as_ref() {
+                engine.emit_event("presence", serde_json::json!({ "status": "logged_out" }));
+            }
         }
         Event::Messages(batch) => {
             for msg in batch.messages.iter() {
@@ -799,6 +827,13 @@ async fn handle_wa_event(
                 .bind(onum)
                 .execute(&pool)
                 .await;
+
+                if let Some(engine) = engine_for_flush.as_ref() {
+                    engine.emit_event(
+                        "message",
+                        serde_json::json!({ "conversation_id": conv_id, "message_id": mid, "direction": "inbound", "phone": from_norm }),
+                    );
+                }
 
                 if is_opt_out_command(text) {
                     let _ = sqlx::query(

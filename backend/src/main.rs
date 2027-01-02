@@ -187,6 +187,7 @@ async fn main() {
         .route("/admin/customers/{id}/restore", post(routes::admin::restore_customer))
         // WhatsApp Operations (separate oxidezap/whatsapp-rust engine bridge)
         .route("/admin/whatsapp/summary", get(routes::whatsapp::get_summary))
+        .route("/admin/whatsapp/events", get(routes::whatsapp::stream_events))
         .route("/admin/whatsapp/session", get(routes::whatsapp::get_session))
         .route("/admin/whatsapp/session/qr", post(routes::whatsapp::request_qr))
         .route("/admin/whatsapp/session/pairing-code", post(routes::whatsapp::request_pairing_code))
