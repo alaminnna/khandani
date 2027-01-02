@@ -78,6 +78,29 @@ pub async fn run_seed_if_connected(pool: &MySqlPool) {
     // Ensure inventory_adjustments tracks before/after stock snapshots
     let _ = sqlx::query("ALTER TABLE inventory_adjustments ADD COLUMN previous_stock INT NULL").execute(pool).await;
     let _ = sqlx::query("ALTER TABLE inventory_adjustments ADD COLUMN new_stock INT NULL").execute(pool).await;
+    // Ensure customers supports editable profile, notes, tags, soft-delete, and fast pagination
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN email VARCHAR(180) NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN area VARCHAR(32) NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN notes TEXT NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN tags VARCHAR(255) NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN deleted_at TIMESTAMP NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE customers ADD COLUMN updated_at TIMESTAMP NULL").execute(pool).await;
+    let _ = sqlx::query("CREATE INDEX idx_customers_deleted ON customers (deleted_at)").execute(pool).await;
+    let _ = sqlx::query("CREATE INDEX idx_orders_phone_created ON orders (phone, created_at)").execute(pool).await;
+    let _ = sqlx::query("CREATE INDEX idx_orders_status_created ON orders (status, created_at)").execute(pool).await;
+    // Backfill customers rows for any order phones not yet present (idempotent, stable non-PII ID)
+    let _ = sqlx::query(
+        "INSERT IGNORE INTO customers (id, phone, name, address, area, created_at) \
+         SELECT CONCAT('cust-', SUBSTRING(SHA2(o.phone, 256), 1, 16)), o.phone, o.customer_name, o.address, o.area, o.created_at \
+         FROM ( \
+           SELECT phone, customer_name, address, area, created_at, \
+                  ROW_NUMBER() OVER (PARTITION BY phone ORDER BY created_at DESC, id DESC) AS rn \
+           FROM orders \
+           WHERE phone IS NOT NULL AND phone != '' \
+         ) o WHERE o.rn = 1",
+    )
+    .execute(pool)
+    .await;
     let cat_count: Result<(i64,), _> = sqlx::query_as("SELECT COUNT(*) FROM categories")
         .fetch_one(pool)
         .await;

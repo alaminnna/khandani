@@ -1653,17 +1653,15 @@ pub struct OrdersQuery {
     pub status: Option<String>,
     pub search: Option<String>,
     pub courier: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub sort: Option<String>,
     pub page: Option<i64>,
+    pub per_page: Option<i64>,
+    pub scope: Option<String>,
 }
 
-pub async fn get_orders(
-    headers: HeaderMap,
-    State(state): State<AppState>,
-    axum::extract::Query(q): axum::extract::Query<OrdersQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
-    let pool = require_pool(&state)?;
-
+fn push_order_filters<'a>(qb: &mut sqlx::QueryBuilder<'a, sqlx::MySql>, q: &'a OrdersQuery) {
     let status_filter = q
         .status
         .as_deref()
@@ -1679,80 +1677,175 @@ pub async fn get_orders(
         .as_deref()
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty() && s != "all");
+    let date_from = q.date_from.as_deref().map(str::trim).filter(|s| s.len() >= 10);
+    let date_to = q.date_to.as_deref().map(str::trim).filter(|s| s.len() >= 10);
 
-    let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, i32, String)>(
-        "SELECT id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, CAST(created_at AS CHAR) \
-         FROM orders ORDER BY created_at DESC LIMIT 500",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)?;
+    let mut has_where = false;
+    let mut sep = |qb: &mut sqlx::QueryBuilder<'a, sqlx::MySql>| {
+        if has_where {
+            qb.push(" AND ");
+        } else {
+            qb.push(" WHERE ");
+            has_where = true;
+        }
+    };
 
-    let item_rows = sqlx::query_as::<_, (String, String, String, String, i32, i32, i32)>(
-        "SELECT oi.order_id, \
-         COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name), \
-         oi.size, oi.sku, oi.qty, oi.unit_price_bdt, oi.line_total_bdt \
-         FROM order_items oi \
-         LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
-         LEFT JOIN products p ON p.id = pv.product_id",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-    let mut items_by_order: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
-    for (order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt) in item_rows {
-        items_by_order.entry(order_id).or_default().push(json!({
-            "product_name": product_name,
-            "size": size,
-            "sku": sku,
-            "qty": qty,
-            "unit_price_bdt": unit_price_bdt,
-            "line_total_bdt": line_total_bdt
-        }));
+    if let Some(st) = status_filter {
+        sep(qb);
+        qb.push("status = ").push_bind(st);
+    }
+    if let Some(c) = courier_filter {
+        sep(qb);
+        if c == "none" {
+            qb.push("(courier IS NULL OR courier = '')");
+        } else {
+            qb.push("LOWER(COALESCE(courier, '')) = ").push_bind(c);
+        }
+    }
+    if let Some(term) = search_filter {
+        sep(qb);
+        let pat = format!("%{}%", term);
+        qb.push("(LOWER(order_number) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(customer_name) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR phone LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(address) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(COALESCE(tracking_code, '')) LIKE ")
+            .push_bind(pat)
+            .push(")");
+    }
+    if let Some(df) = date_from {
+        sep(qb);
+        qb.push("DATE(created_at) >= ").push_bind(df[..10].to_string());
+    }
+    if let Some(dt) = date_to {
+        sep(qb);
+        qb.push("DATE(created_at) <= ").push_bind(dt[..10].to_string());
+    }
+}
+
+fn order_sort_sql(sort: Option<&str>) -> &'static str {
+    match sort.unwrap_or("newest") {
+        "oldest" => " ORDER BY created_at ASC, id ASC",
+        "total_desc" => " ORDER BY total DESC, created_at DESC",
+        "total_asc" => " ORDER BY total ASC, created_at DESC",
+        _ => " ORDER BY created_at DESC, id DESC",
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct AdminOrderRow {
+    id: String,
+    order_number: String,
+    customer_id: Option<String>,
+    customer_name: String,
+    phone: String,
+    address: String,
+    area: String,
+    status: String,
+    subtotal: i32,
+    delivery_charge: i32,
+    total: i32,
+    courier: Option<String>,
+    consignment_id: Option<String>,
+    tracking_code: Option<String>,
+    payment_method: String,
+    payment_status: String,
+    created_at: String,
+}
+
+pub async fn get_orders(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<OrdersQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let per_page = match q.per_page.unwrap_or(20) {
+        10 => 10i64,
+        20 => 20i64,
+        50 => 50i64,
+        100 => 100i64,
+        n => n.clamp(1, 100),
+    };
+    let page = q.page.unwrap_or(1).max(1);
+    let offset = (page - 1) * per_page;
+
+    let mut count_qb = sqlx::QueryBuilder::new("SELECT COUNT(*) FROM orders");
+    push_order_filters(&mut count_qb, &q);
+    let (total,): (i64,) = count_qb.build_query_as().fetch_one(pool).await.map_err(db_err)?;
+
+    let mut data_qb = sqlx::QueryBuilder::new(
+        "SELECT id, order_number, customer_id, customer_name, phone, address, area, status, \
+         subtotal, delivery_charge, total, courier, consignment_id, tracking_code, \
+         payment_method, payment_status, CAST(created_at AS CHAR) AS created_at \
+         FROM orders",
+    );
+    push_order_filters(&mut data_qb, &q);
+    data_qb.push(order_sort_sql(q.sort.as_deref()));
+    data_qb.push(" LIMIT ").push_bind(per_page).push(" OFFSET ").push_bind(offset);
+
+    let rows: Vec<AdminOrderRow> = data_qb.build_query_as().fetch_all(pool).await.map_err(db_err)?;
+
+    let mut items_by_order: std::collections::HashMap<String, Vec<Value>> =
+        std::collections::HashMap::new();
+    if !rows.is_empty() {
+        let mut item_qb = sqlx::QueryBuilder::new(
+            "SELECT oi.order_id, \
+             COALESCE(NULLIF(oi.product_name, 'Khandani Item'), p.name, oi.product_name), \
+             oi.size, oi.sku, oi.qty, oi.unit_price_bdt, oi.line_total_bdt \
+             FROM order_items oi \
+             LEFT JOIN product_variants pv ON pv.id = oi.variant_id \
+             LEFT JOIN products p ON p.id = pv.product_id \
+             WHERE oi.order_id IN (",
+        );
+        let mut separated = item_qb.separated(", ");
+        for r in &rows {
+            separated.push_bind(&r.id);
+        }
+        separated.push_unseparated(")");
+        let item_rows: Vec<(String, String, String, String, i32, i32, i32)> =
+            item_qb.build_query_as().fetch_all(pool).await.unwrap_or_default();
+        for (order_id, product_name, size, sku, qty, unit_price_bdt, line_total_bdt) in item_rows {
+            items_by_order.entry(order_id).or_default().push(json!({
+                "product_name": product_name,
+                "size": size,
+                "sku": sku,
+                "qty": qty,
+                "unit_price_bdt": unit_price_bdt,
+                "line_total_bdt": line_total_bdt
+            }));
+        }
     }
 
-    let filtered: Vec<Value> = rows
+    let page_items: Vec<Value> = rows
         .into_iter()
-        .filter(|(_id, order_number, customer_name, phone, address, _area, status, _sub, _del, _tot, _ca)| {
-            if let Some(st) = &status_filter {
-                if status.to_lowercase() != *st {
-                    return false;
-                }
-            }
-            if courier_filter.is_some() {
-                // No courier booked yet on legacy orders rows; return accurate 0 matches instead of ignoring filter
-                return false;
-            }
-            if let Some(term) = &search_filter {
-                let hay = format!("{} {} {} {}", order_number, customer_name, phone, address).to_lowercase();
-                if !hay.contains(term.as_str()) {
-                    return false;
-                }
-            }
-            true
-        })
-        .map(|(id, order_number, customer_name, phone, address, area, status, subtotal, delivery_charge, total, created_at)| {
-            let iso_created = created_at.replace(' ', "T") + "Z";
-            let order_items = items_by_order.remove(&id).unwrap_or_default();
+        .map(|r| {
+            let iso_created = r.created_at.replace(' ', "T") + "Z";
+            let order_items = items_by_order.remove(&r.id).unwrap_or_default();
             json!({
-                "id": id,
-                "order_number": order_number,
-                "customer_id": phone,
-                "customer_name": customer_name,
-                "phone": phone,
-                "address": address,
-                "area": area,
-                "zone_id": area,
-                "status": status,
-                "payment_status": "unpaid",
-                "payment_method": "cod",
-                "subtotal": subtotal,
-                "delivery_charge": delivery_charge,
-                "total": total,
+                "id": r.id,
+                "order_number": r.order_number,
+                "customer_id": r.customer_id.unwrap_or_else(|| r.phone.clone()),
+                "customer_name": r.customer_name,
+                "phone": r.phone,
+                "address": r.address,
+                "area": r.area,
+                "zone_id": r.area,
+                "status": r.status,
+                "payment_status": r.payment_status,
+                "payment_method": r.payment_method,
+                "subtotal": r.subtotal,
+                "delivery_charge": r.delivery_charge,
+                "total": r.total,
                 "note": "",
-                "courier": null,
-                "consignment_id": null,
-                "tracking_code": null,
+                "courier": r.courier,
+                "consignment_id": r.consignment_id,
+                "tracking_code": r.tracking_code,
                 "items": order_items,
                 "timeline": [],
                 "notes": [],
@@ -1762,17 +1855,89 @@ pub async fn get_orders(
         })
         .collect();
 
-    let total = filtered.len();
-    let page = q.page.unwrap_or(1).max(1) as usize;
-    let per_page = 50usize;
-    let start = (page - 1) * per_page;
-    let page_items: Vec<Value> = if start < filtered.len() {
-        filtered.into_iter().skip(start).take(per_page).collect()
+    let total_pages = if total == 0 {
+        1
     } else {
-        vec![]
+        (total + per_page - 1) / per_page
     };
 
-    Ok(Json(json!({ "items": page_items, "total": total, "page": page })))
+    Ok(Json(json!({
+        "items": page_items,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+    })))
+}
+
+fn csv_esc(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+pub async fn export_orders_csv(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<OrdersQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let is_all = q.scope.as_deref() == Some("all");
+
+    let mut data_qb = sqlx::QueryBuilder::new(
+        "SELECT id, order_number, customer_id, customer_name, phone, address, area, status, \
+         subtotal, delivery_charge, total, courier, consignment_id, tracking_code, \
+         payment_method, payment_status, CAST(created_at AS CHAR) AS created_at \
+         FROM orders",
+    );
+    if !is_all {
+        push_order_filters(&mut data_qb, &q);
+    }
+    data_qb.push(order_sort_sql(q.sort.as_deref()));
+    data_qb.push(" LIMIT 10000");
+
+    let rows: Vec<AdminOrderRow> = data_qb.build_query_as().fetch_all(pool).await.map_err(db_err)?;
+
+    let mut out = String::from(
+        "order_number,customer_name,phone,address,area,status,payment_method,payment_status,courier,tracking_code,subtotal_bdt,delivery_bdt,total_bdt,created_at\n",
+    );
+    for r in rows {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            csv_esc(&r.order_number),
+            csv_esc(&r.customer_name),
+            csv_esc(&r.phone),
+            csv_esc(&r.address),
+            csv_esc(&r.area),
+            csv_esc(&r.status),
+            csv_esc(&r.payment_method),
+            csv_esc(&r.payment_status),
+            csv_esc(r.courier.as_deref().unwrap_or("")),
+            csv_esc(r.tracking_code.as_deref().unwrap_or("")),
+            r.subtotal,
+            r.delivery_charge,
+            r.total,
+            csv_esc(&r.created_at),
+        ));
+    }
+
+    let filename = if is_all {
+        "khandani-orders-all.csv"
+    } else {
+        "khandani-orders-filtered.csv"
+    };
+    Ok(axum::response::Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/csv; charset=utf-8")
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{}\"", filename),
+        )
+        .body(axum::body::Body::from(out))
+        .unwrap())
 }
 
 pub async fn get_order_by_id(
@@ -3448,41 +3613,819 @@ pub async fn regenerate_webhook_token(
     Ok(Json(json!({ "masked": masked })))
 }
 
+#[derive(Deserialize, Default)]
+pub struct CustomersQuery {
+    pub search: Option<String>,
+    pub filter: Option<String>,
+    pub area: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub sort: Option<String>,
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
+    pub scope: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct CustomerListRow {
+    id: String,
+    name: String,
+    phone: String,
+    email: Option<String>,
+    address: String,
+    area: String,
+    notes: Option<String>,
+    tags: Option<String>,
+    is_blacklisted: bool,
+    deleted_at: Option<String>,
+    total_orders: i64,
+    active_order_count: i64,
+    delivered_count: i64,
+    returned_count: i64,
+    cancelled_count: i64,
+    delivered_spent_bdt: i64,
+    active_spent_bdt: i64,
+    last_order_at: Option<String>,
+}
+
+fn normalize_bd_phone(raw: &str) -> String {
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() >= 11 {
+        let tail = &digits[digits.len() - 11..];
+        if tail.starts_with("01") {
+            return tail.to_string();
+        }
+    }
+    raw.trim().to_string()
+}
+
+fn customer_base_cte() -> &'static str {
+    "WITH agg AS ( \
+        SELECT phone, \
+               COUNT(*) AS total_orders, \
+               COUNT(CASE WHEN status NOT IN ('cancelled','returned') THEN 1 END) AS active_order_count, \
+               COUNT(CASE WHEN status = 'delivered' THEN 1 END) AS delivered_count, \
+               COUNT(CASE WHEN status = 'returned' THEN 1 END) AS returned_count, \
+               COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled_count, \
+               CAST(COALESCE(SUM(CASE WHEN status = 'delivered' THEN total ELSE 0 END), 0) AS SIGNED) AS delivered_spent_bdt, \
+               CAST(COALESCE(SUM(CASE WHEN status NOT IN ('cancelled','returned') THEN total ELSE 0 END), 0) AS SIGNED) AS active_spent_bdt, \
+               MAX(created_at) AS last_order_at \
+        FROM orders GROUP BY phone \
+     ), latest AS ( \
+        SELECT phone, customer_name, address, area \
+        FROM ( \
+            SELECT phone, customer_name, address, area, \
+                   ROW_NUMBER() OVER (PARTITION BY phone ORDER BY created_at DESC, id DESC) AS rn \
+            FROM orders \
+        ) t WHERE t.rn = 1 \
+     ) "
+}
+
+fn push_customer_filters<'a>(qb: &mut sqlx::QueryBuilder<'a, sqlx::MySql>, q: &'a CustomersQuery) {
+    let filter = q
+        .filter
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| "all".to_string());
+    let area = q
+        .area
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty() && s != "all");
+    let search = q
+        .search
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    let date_from = q.date_from.as_deref().map(str::trim).filter(|s| s.len() >= 10);
+    let date_to = q.date_to.as_deref().map(str::trim).filter(|s| s.len() >= 10);
+
+    if filter == "deleted" {
+        qb.push(" WHERE c.deleted_at IS NOT NULL");
+    } else {
+        qb.push(" WHERE c.deleted_at IS NULL");
+    }
+
+    match filter.as_str() {
+        "blacklisted" => {
+            qb.push(" AND c.is_blacklisted = TRUE");
+        }
+        "returning" => {
+            qb.push(" AND COALESCE(a.total_orders, 0) >= 2");
+        }
+        "has_returns" => {
+            qb.push(" AND COALESCE(a.returned_count, 0) > 0");
+        }
+        "has_cancelled" => {
+            qb.push(" AND COALESCE(a.cancelled_count, 0) > 0");
+        }
+        _ => {}
+    }
+
+    if let Some(ar) = area {
+        qb.push(" AND COALESCE(NULLIF(c.area, ''), l.area, 'outside_dhaka') = ")
+            .push_bind(ar);
+    }
+    if let Some(term) = search {
+        let pat = format!("%{}%", term);
+        qb.push(" AND (LOWER(COALESCE(NULLIF(c.name, ''), l.customer_name, '')) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR c.phone LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(COALESCE(c.email, '')) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(COALESCE(NULLIF(c.address, ''), l.address, '')) LIKE ")
+            .push_bind(pat.clone())
+            .push(" OR LOWER(COALESCE(c.tags, '')) LIKE ")
+            .push_bind(pat)
+            .push(")");
+    }
+    if let Some(df) = date_from {
+        qb.push(" AND DATE(COALESCE(a.last_order_at, c.created_at)) >= ")
+            .push_bind(df[..10].to_string());
+    }
+    if let Some(dt) = date_to {
+        qb.push(" AND DATE(COALESCE(a.last_order_at, c.created_at)) <= ")
+            .push_bind(dt[..10].to_string());
+    }
+}
+
+fn customer_sort_sql(sort: Option<&str>) -> &'static str {
+    match sort.unwrap_or("last_order_desc") {
+        "last_order_asc" => " ORDER BY COALESCE(a.last_order_at, c.created_at) ASC",
+        "spent_desc" => " ORDER BY COALESCE(a.delivered_spent_bdt, 0) DESC, COALESCE(a.last_order_at, c.created_at) DESC",
+        "spent_asc" => " ORDER BY COALESCE(a.delivered_spent_bdt, 0) ASC, COALESCE(a.last_order_at, c.created_at) DESC",
+        "orders_desc" => " ORDER BY COALESCE(a.total_orders, 0) DESC, COALESCE(a.last_order_at, c.created_at) DESC",
+        "returns_desc" => " ORDER BY COALESCE(a.returned_count, 0) DESC, COALESCE(a.cancelled_count, 0) DESC",
+        "name_asc" => " ORDER BY COALESCE(NULLIF(c.name, ''), l.customer_name, c.phone) ASC",
+        _ => " ORDER BY COALESCE(a.last_order_at, c.created_at) DESC",
+    }
+}
+
+fn customer_row_to_json(r: CustomerListRow) -> Value {
+    let iso_last = r.last_order_at.map(|s| s.replace(' ', "T") + "Z");
+    let iso_del = r.deleted_at.map(|s| s.replace(' ', "T") + "Z");
+    json!({
+        "id": r.id,
+        "name": r.name,
+        "phone": r.phone,
+        "email": r.email.unwrap_or_default(),
+        "address": r.address,
+        "area": r.area,
+        "notes": r.notes.unwrap_or_default(),
+        "tags": r.tags.unwrap_or_default(),
+        "order_count": r.active_order_count,
+        "active_order_count": r.active_order_count,
+        "total_orders": r.total_orders,
+        "delivered_count": r.delivered_count,
+        "return_count": r.returned_count,
+        "returned_count": r.returned_count,
+        "cancelled_count": r.cancelled_count,
+        "total_spent_bdt": r.delivered_spent_bdt,
+        "delivered_spent_bdt": r.delivered_spent_bdt,
+        "active_spent_bdt": r.active_spent_bdt,
+        "blacklisted": r.is_blacklisted,
+        "deleted_at": iso_del,
+        "last_order_at": iso_last.unwrap_or_default(),
+    })
+}
+
+async fn ensure_missing_customers_synced(pool: &MySqlPool) {
+    let _ = sqlx::query(
+        "INSERT IGNORE INTO customers (id, phone, name, address, area, created_at) \
+         SELECT CONCAT('cust-', SUBSTRING(SHA2(o.phone, 256), 1, 16)), o.phone, o.customer_name, o.address, o.area, o.created_at \
+         FROM ( \
+           SELECT phone, customer_name, address, area, created_at, \
+                  ROW_NUMBER() OVER (PARTITION BY phone ORDER BY created_at DESC, id DESC) AS rn \
+           FROM orders WHERE phone IS NOT NULL AND phone != '' \
+         ) o \
+         LEFT JOIN customers c ON c.phone = o.phone \
+         WHERE o.rn = 1 AND c.id IS NULL",
+    )
+    .execute(pool)
+    .await;
+}
+
 pub async fn get_customers(
     headers: HeaderMap,
     State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<CustomersQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i64, i64, String)>(
-        "SELECT phone, MAX(customer_name), MAX(address), MAX(area), \
-         COUNT(CASE WHEN status NOT IN ('cancelled', 'returned') THEN 1 END), \
-         CAST(COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'returned') THEN total ELSE 0 END), 0) AS SIGNED), \
-         CAST(MAX(created_at) AS CHAR) \
-         FROM orders GROUP BY phone ORDER BY MAX(created_at) DESC LIMIT 100",
+
+    ensure_missing_customers_synced(pool).await;
+
+    let per_page = match q.per_page.unwrap_or(20) {
+        10 => 10i64,
+        20 => 20i64,
+        50 => 50i64,
+        100 => 100i64,
+        n => n.clamp(1, 100),
+    };
+    let page = q.page.unwrap_or(1).max(1);
+    let offset = (page - 1) * per_page;
+
+    let mut count_qb = sqlx::QueryBuilder::new(customer_base_cte());
+    count_qb.push(
+        "SELECT COUNT(*) FROM customers c \
+         LEFT JOIN agg a ON a.phone = c.phone \
+         LEFT JOIN latest l ON l.phone = c.phone",
+    );
+    push_customer_filters(&mut count_qb, &q);
+    let (total,): (i64,) = count_qb.build_query_as().fetch_one(pool).await.map_err(db_err)?;
+
+    let mut data_qb = sqlx::QueryBuilder::new(customer_base_cte());
+    data_qb.push(
+        "SELECT c.id, \
+         COALESCE(NULLIF(c.name, ''), l.customer_name, c.phone) AS name, \
+         c.phone, c.email, \
+         COALESCE(NULLIF(c.address, ''), l.address, '') AS address, \
+         COALESCE(NULLIF(c.area, ''), l.area, 'outside_dhaka') AS area, \
+         c.notes, c.tags, c.is_blacklisted, \
+         CAST(c.deleted_at AS CHAR) AS deleted_at, \
+         COALESCE(a.total_orders, 0) AS total_orders, \
+         COALESCE(a.active_order_count, 0) AS active_order_count, \
+         COALESCE(a.delivered_count, 0) AS delivered_count, \
+         COALESCE(a.returned_count, 0) AS returned_count, \
+         COALESCE(a.cancelled_count, 0) AS cancelled_count, \
+         COALESCE(a.delivered_spent_bdt, 0) AS delivered_spent_bdt, \
+         COALESCE(a.active_spent_bdt, 0) AS active_spent_bdt, \
+         CAST(a.last_order_at AS CHAR) AS last_order_at \
+         FROM customers c \
+         LEFT JOIN agg a ON a.phone = c.phone \
+         LEFT JOIN latest l ON l.phone = c.phone",
+    );
+    push_customer_filters(&mut data_qb, &q);
+    data_qb.push(customer_sort_sql(q.sort.as_deref()));
+    data_qb.push(" LIMIT ").push_bind(per_page).push(" OFFSET ").push_bind(offset);
+
+    let rows: Vec<CustomerListRow> = data_qb.build_query_as().fetch_all(pool).await.map_err(db_err)?;
+    let items: Vec<Value> = rows.into_iter().map(customer_row_to_json).collect();
+    let total_pages = if total == 0 {
+        1
+    } else {
+        (total + per_page - 1) / per_page
+    };
+
+    Ok(Json(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+    })))
+}
+
+pub async fn export_customers_csv(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<CustomersQuery>,
+) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let is_all = q.scope.as_deref() == Some("all");
+
+    let mut data_qb = sqlx::QueryBuilder::new(customer_base_cte());
+    data_qb.push(
+        "SELECT c.id, \
+         COALESCE(NULLIF(c.name, ''), l.customer_name, c.phone) AS name, \
+         c.phone, c.email, \
+         COALESCE(NULLIF(c.address, ''), l.address, '') AS address, \
+         COALESCE(NULLIF(c.area, ''), l.area, 'outside_dhaka') AS area, \
+         c.notes, c.tags, c.is_blacklisted, \
+         CAST(c.deleted_at AS CHAR) AS deleted_at, \
+         COALESCE(a.total_orders, 0) AS total_orders, \
+         COALESCE(a.active_order_count, 0) AS active_order_count, \
+         COALESCE(a.delivered_count, 0) AS delivered_count, \
+         COALESCE(a.returned_count, 0) AS returned_count, \
+         COALESCE(a.cancelled_count, 0) AS cancelled_count, \
+         COALESCE(a.delivered_spent_bdt, 0) AS delivered_spent_bdt, \
+         COALESCE(a.active_spent_bdt, 0) AS active_spent_bdt, \
+         CAST(a.last_order_at AS CHAR) AS last_order_at \
+         FROM customers c \
+         LEFT JOIN agg a ON a.phone = c.phone \
+         LEFT JOIN latest l ON l.phone = c.phone",
+    );
+    if is_all {
+        data_qb.push(" WHERE c.deleted_at IS NULL");
+    } else {
+        push_customer_filters(&mut data_qb, &q);
+    }
+    data_qb.push(customer_sort_sql(q.sort.as_deref()));
+    data_qb.push(" LIMIT 10000");
+
+    let rows: Vec<CustomerListRow> = data_qb.build_query_as().fetch_all(pool).await.map_err(db_err)?;
+
+    let mut out = String::from(
+        "name,phone,email,address,area,tags,blacklisted,total_orders,active_orders,delivered_orders,returned_orders,cancelled_orders,delivered_spent_bdt,active_spent_bdt,last_order_at\n",
+    );
+    for r in rows {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            csv_esc(&r.name),
+            csv_esc(&r.phone),
+            csv_esc(r.email.as_deref().unwrap_or("")),
+            csv_esc(&r.address),
+            csv_esc(&r.area),
+            csv_esc(r.tags.as_deref().unwrap_or("")),
+            if r.is_blacklisted { "yes" } else { "no" },
+            r.total_orders,
+            r.active_order_count,
+            r.delivered_count,
+            r.returned_count,
+            r.cancelled_count,
+            r.delivered_spent_bdt,
+            r.active_spent_bdt,
+            csv_esc(r.last_order_at.as_deref().unwrap_or("")),
+        ));
+    }
+
+    let filename = if is_all {
+        "khandani-customers-all.csv"
+    } else {
+        "khandani-customers-filtered.csv"
+    };
+    Ok(axum::response::Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/csv; charset=utf-8")
+        .header("content-disposition", format!("attachment; filename=\"{}\"", filename))
+        .body(axum::body::Body::from(out))
+        .unwrap())
+}
+
+pub async fn get_customer_by_id(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let _claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    ensure_missing_customers_synced(pool).await;
+
+    let mut qb = sqlx::QueryBuilder::new(customer_base_cte());
+    qb.push(
+        "SELECT c.id, \
+         COALESCE(NULLIF(c.name, ''), l.customer_name, c.phone) AS name, \
+         c.phone, c.email, \
+         COALESCE(NULLIF(c.address, ''), l.address, '') AS address, \
+         COALESCE(NULLIF(c.area, ''), l.area, 'outside_dhaka') AS area, \
+         c.notes, c.tags, c.is_blacklisted, \
+         CAST(c.deleted_at AS CHAR) AS deleted_at, \
+         COALESCE(a.total_orders, 0) AS total_orders, \
+         COALESCE(a.active_order_count, 0) AS active_order_count, \
+         COALESCE(a.delivered_count, 0) AS delivered_count, \
+         COALESCE(a.returned_count, 0) AS returned_count, \
+         COALESCE(a.cancelled_count, 0) AS cancelled_count, \
+         COALESCE(a.delivered_spent_bdt, 0) AS delivered_spent_bdt, \
+         COALESCE(a.active_spent_bdt, 0) AS active_spent_bdt, \
+         CAST(a.last_order_at AS CHAR) AS last_order_at \
+         FROM customers c \
+         LEFT JOIN agg a ON a.phone = c.phone \
+         LEFT JOIN latest l ON l.phone = c.phone \
+         WHERE c.id = ",
+    );
+    qb.push_bind(&id);
+    qb.push(" OR c.phone = ").push_bind(&id).push(" LIMIT 1");
+
+    let row: Option<CustomerListRow> = qb.build_query_as().fetch_optional(pool).await.map_err(db_err)?;
+    let Some(cust) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Customer not found" } })),
+        ));
+    };
+
+    let phone = cust.phone.clone();
+    let cust_id = cust.id.clone();
+
+    let order_rows = sqlx::query_as::<_, (String, String, String, String, String, i32, i32, i32, String)>(
+        "SELECT id, order_number, status, address, area, subtotal, delivery_charge, total, CAST(created_at AS CHAR) \
+         FROM orders WHERE phone = ? ORDER BY created_at DESC LIMIT 200",
     )
+    .bind(&phone)
     .fetch_all(pool)
     .await
     .unwrap_or_default();
 
-    let items: Vec<Value> = rows
+    let mut addr_map: std::collections::HashMap<String, (String, String, i64)> =
+        std::collections::HashMap::new();
+    let mut orders_json = Vec::with_capacity(order_rows.len());
+    for (oid, order_number, status, address, area, subtotal, delivery_charge, total, created_at) in order_rows {
+        let iso = created_at.replace(' ', "T") + "Z";
+        if !address.trim().is_empty() {
+            let entry = addr_map.entry(address.trim().to_string()).or_insert((area.clone(), iso.clone(), 0));
+            entry.2 += 1;
+        }
+        orders_json.push(json!({
+            "id": oid,
+            "order_number": order_number,
+            "status": status,
+            "address": address,
+            "area": area,
+            "subtotal": subtotal,
+            "delivery_charge": delivery_charge,
+            "total": total,
+            "created_at": iso,
+        }));
+    }
+    if !cust.address.trim().is_empty() && !addr_map.contains_key(cust.address.trim()) {
+        addr_map.insert(cust.address.trim().to_string(), (cust.area.clone(), String::new(), 0));
+    }
+    let addresses_json: Vec<Value> = addr_map
         .into_iter()
-        .map(|(phone, name, address, area, order_count, total_spent_bdt, last_order_at)| {
+        .map(|(address, (area, last_used_at, count))| {
+            json!({ "address": address, "area": area, "last_used_at": last_used_at, "count": count })
+        })
+        .collect();
+
+    let review_rows = sqlx::query_as::<_, (String, String, Option<String>, i32, String, String, Option<String>, bool, String)>(
+        "SELECT r.id, r.product_id, p.name, r.rating, r.comment, r.status, r.owner_reply, r.verified_buyer, CAST(r.created_at AS CHAR) \
+         FROM reviews r LEFT JOIN products p ON p.id = r.product_id \
+         WHERE r.phone = ? ORDER BY r.created_at DESC LIMIT 100",
+    )
+    .bind(&phone)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let reviews_json: Vec<Value> = review_rows
+        .into_iter()
+        .map(|(rid, pid, pname, rating, comment, status, reply, verified, created_at)| {
             json!({
-                "id": phone,
-                "name": name,
-                "phone": phone,
-                "address": address,
-                "area": area,
-                "order_count": order_count,
-                "total_spent_bdt": total_spent_bdt,
-                "return_count": 0,
-                "blacklisted": false,
-                "last_order_at": last_order_at,
+                "id": rid,
+                "product_id": pid,
+                "product_name": pname.unwrap_or_else(|| "Product".to_string()),
+                "rating": rating,
+                "comment": comment,
+                "status": status,
+                "owner_reply": reply,
+                "verified_buyer": verified,
+                "created_at": created_at.replace(' ', "T") + "Z",
             })
         })
         .collect();
-    Ok(Json(json!(items)))
+
+    // Detect duplicate customer rows sharing the last 10 digits of phone
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let mut duplicates_json: Vec<Value> = Vec::new();
+    if digits.len() >= 10 {
+        let tail = &digits[digits.len() - 10..];
+        let pat = format!("%{}", tail);
+        let dup_rows = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT id, name, phone FROM customers WHERE id != ? AND deleted_at IS NULL AND phone LIKE ? LIMIT 10",
+        )
+        .bind(&cust_id)
+        .bind(pat)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+        for (did, dname, dphone) in dup_rows {
+            duplicates_json.push(json!({ "id": did, "name": dname, "phone": dphone }));
+        }
+    }
+
+    Ok(Json(json!({
+        "customer": customer_row_to_json(cust),
+        "orders": orders_json,
+        "addresses": addresses_json,
+        "reviews": reviews_json,
+        "duplicates": duplicates_json,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateCustomerRequest {
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub area: Option<String>,
+    pub notes: Option<String>,
+    pub tags: Option<String>,
+    pub is_blacklisted: Option<bool>,
+}
+
+pub async fn update_customer(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateCustomerRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let existing = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT id, name, phone FROM customers WHERE id = ? OR phone = ? LIMIT 1",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((cid, old_name, old_phone)) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Customer not found" } })),
+        ));
+    };
+
+    let new_phone = if let Some(ref p) = body.phone {
+        let norm = normalize_bd_phone(p);
+        if norm.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_PHONE", "message": "Phone number cannot be empty" } })),
+            ));
+        }
+        let conflict: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM customers WHERE phone = ? AND id != ? LIMIT 1",
+        )
+        .bind(&norm)
+        .bind(&cid)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+        if conflict.is_some() {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({ "error": { "code": "PHONE_EXISTS", "message": "Another customer already uses this phone number. Use Merge instead." } })),
+            ));
+        }
+        Some(norm)
+    } else {
+        None
+    };
+
+    let mut qb = sqlx::QueryBuilder::new("UPDATE customers SET updated_at = NOW()");
+    if let Some(ref name) = body.name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            qb.push(", name = ").push_bind(trimmed.to_string());
+        }
+    }
+    if let Some(ref p) = new_phone {
+        qb.push(", phone = ").push_bind(p.clone());
+    }
+    if let Some(ref email) = body.email {
+        let v = email.trim();
+        if v.is_empty() {
+            qb.push(", email = NULL");
+        } else {
+            qb.push(", email = ").push_bind(v.to_string());
+        }
+    }
+    if let Some(ref address) = body.address {
+        qb.push(", address = ").push_bind(address.trim().to_string());
+    }
+    if let Some(ref area) = body.area {
+        qb.push(", area = ").push_bind(area.trim().to_string());
+    }
+    if let Some(ref notes) = body.notes {
+        qb.push(", notes = ").push_bind(notes.trim().to_string());
+    }
+    if let Some(ref tags) = body.tags {
+        qb.push(", tags = ").push_bind(tags.trim().to_string());
+    }
+    if let Some(bl) = body.is_blacklisted {
+        qb.push(", is_blacklisted = ").push_bind(bl);
+    }
+    qb.push(" WHERE id = ").push_bind(&cid);
+    qb.build().execute(pool).await.map_err(db_err)?;
+
+    // Keep orders linked if phone changed
+    if let Some(ref p) = new_phone {
+        if *p != old_phone {
+            let _ = sqlx::query("UPDATE orders SET phone = ?, customer_id = ? WHERE phone = ?")
+                .bind(p)
+                .bind(&cid)
+                .bind(&old_phone)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query("UPDATE reviews SET phone = ? WHERE phone = ?")
+                .bind(p)
+                .bind(&old_phone)
+                .execute(pool)
+                .await;
+        }
+    }
+
+    write_audit(
+        pool,
+        &claims,
+        "update_customer",
+        &format!("customers/{cid}"),
+        json!({ "old_name": old_name, "old_phone": old_phone, "new_name": body.name, "new_phone": new_phone }),
+    )
+    .await;
+
+    Ok(Json(json!({ "updated": true, "id": cid })))
+}
+
+pub async fn delete_customer(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let existing = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT id, name, phone FROM customers WHERE id = ? OR phone = ? LIMIT 1",
+    )
+    .bind(&id)
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((cid, name, phone)) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Customer not found" } })),
+        ));
+    };
+
+    let (order_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM orders WHERE phone = ?")
+        .bind(&phone)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+
+    let mode = if order_count > 0 {
+        sqlx::query("UPDATE customers SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?")
+            .bind(&cid)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
+        "soft_deleted"
+    } else {
+        sqlx::query("DELETE FROM customers WHERE id = ?")
+            .bind(&cid)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
+        "hard_deleted"
+    };
+
+    write_audit(
+        pool,
+        &claims,
+        "delete_customer",
+        &format!("customers/{cid}"),
+        json!({ "name": name, "phone": phone, "mode": mode, "order_count": order_count }),
+    )
+    .await;
+
+    Ok(Json(json!({ "deleted": true, "mode": mode, "order_count": order_count })))
+}
+
+pub async fn restore_customer(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let res = sqlx::query("UPDATE customers SET deleted_at = NULL, updated_at = NOW() WHERE id = ? OR phone = ?")
+        .bind(&id)
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+    if res.rows_affected() == 0 {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Customer not found" } })),
+        ));
+    }
+
+    write_audit(pool, &claims, "restore_customer", &format!("customers/{id}"), json!({})).await;
+    Ok(Json(json!({ "restored": true })))
+}
+
+#[derive(Deserialize)]
+pub struct MergeCustomersRequest {
+    pub primary_id: String,
+    pub duplicate_ids: Vec<String>,
+}
+
+pub async fn merge_customers(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<MergeCustomersRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    if body.duplicate_ids.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "BAD_REQUEST", "message": "No duplicates specified" } })),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+
+    let primary = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, bool)>(
+        "SELECT id, phone, notes, tags, is_blacklisted FROM customers WHERE id = ? FOR UPDATE",
+    )
+    .bind(&body.primary_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some((pid, primary_phone, mut notes_acc, mut tags_acc, mut is_bl)) = primary else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Primary customer not found" } })),
+        ));
+    };
+
+    let mut merged_count = 0i64;
+    for dup_id in &body.duplicate_ids {
+        if dup_id == &pid {
+            continue;
+        }
+        let dup = sqlx::query_as::<_, (String, String, Option<String>, Option<String>, bool)>(
+            "SELECT id, phone, notes, tags, is_blacklisted FROM customers WHERE id = ? AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(dup_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        let Some((did, dup_phone, dnotes, dtags, dbl)) = dup else {
+            continue;
+        };
+
+        sqlx::query("UPDATE orders SET customer_id = ?, phone = ? WHERE customer_id = ? OR phone = ?")
+            .bind(&pid)
+            .bind(&primary_phone)
+            .bind(&did)
+            .bind(&dup_phone)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+
+        sqlx::query("UPDATE reviews SET phone = ? WHERE phone = ?")
+            .bind(&primary_phone)
+            .bind(&dup_phone)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+
+        if let Some(dn) = dnotes.filter(|s| !s.trim().is_empty()) {
+            let cur = notes_acc.unwrap_or_default();
+            notes_acc = Some(if cur.trim().is_empty() { dn } else { format!("{cur}\n{dn}") });
+        }
+        if let Some(dt) = dtags.filter(|s| !s.trim().is_empty()) {
+            let cur = tags_acc.unwrap_or_default();
+            let mut set: Vec<String> = cur
+                .split(',')
+                .chain(dt.split(','))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            set.sort();
+            set.dedup();
+            tags_acc = Some(set.join(", "));
+        }
+        is_bl = is_bl || dbl;
+
+        sqlx::query("UPDATE customers SET deleted_at = NOW(), updated_at = NOW() WHERE id = ?")
+            .bind(&did)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+
+        merged_count += 1;
+    }
+
+    sqlx::query("UPDATE customers SET notes = ?, tags = ?, is_blacklisted = ?, updated_at = NOW() WHERE id = ?")
+        .bind(notes_acc)
+        .bind(tags_acc)
+        .bind(is_bl)
+        .bind(&pid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+    tx.commit().await.map_err(db_err)?;
+
+    write_audit(
+        pool,
+        &claims,
+        "merge_customers",
+        &format!("customers/{pid}"),
+        json!({ "merged_ids": body.duplicate_ids, "merged_count": merged_count }),
+    )
+    .await;
+
+    Ok(Json(json!({ "merged_count": merged_count, "primary_id": pid })))
 }
 
 // ---------------------------------------------------------------------------

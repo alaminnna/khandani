@@ -9,6 +9,7 @@ import type {
   Coupon,
   CourierProvider,
   CourierStatus,
+  CustomerDetailResponse,
   CustomerRecord,
   DashboardData,
   HeroSlide,
@@ -126,13 +127,55 @@ export const adminApi = {
     }),
   getDashboard: () => request<DashboardData>('/admin/dashboard'),
   getOrderCounts: () => request<Record<string, number>>('/admin/orders/counts'),
-  getOrders: (params?: { status?: string; search?: string; courier?: string; page?: number }) => {
+  getOrders: (params?: {
+    status?: string;
+    search?: string;
+    courier?: string;
+    date_from?: string;
+    date_to?: string;
+    sort?: string;
+    page?: number;
+    per_page?: number;
+  }) => {
     const q = new URLSearchParams();
     if (params?.status) q.set('status', params.status);
     if (params?.search) q.set('search', params.search);
     if (params?.courier) q.set('courier', params.courier);
+    if (params?.date_from) q.set('date_from', params.date_from);
+    if (params?.date_to) q.set('date_to', params.date_to);
+    if (params?.sort) q.set('sort', params.sort);
     if (params?.page) q.set('page', String(params.page));
+    if (params?.per_page) q.set('per_page', String(params.per_page));
     return request<PaginatedResponse<AdminOrder>>(`/admin/orders?${q.toString()}`);
+  },
+  exportOrdersCsv: async (params: {
+    scope: 'filtered' | 'all';
+    status?: string;
+    search?: string;
+    courier?: string;
+    date_from?: string;
+    date_to?: string;
+    sort?: string;
+  }) => {
+    const q = new URLSearchParams({ scope: params.scope });
+    if (params.status) q.set('status', params.status);
+    if (params.search) q.set('search', params.search);
+    if (params.courier) q.set('courier', params.courier);
+    if (params.date_from) q.set('date_from', params.date_from);
+    if (params.date_to) q.set('date_to', params.date_to);
+    if (params.sort) q.set('sort', params.sort);
+    const token = useAuthStore.getState().token;
+    const res = await fetch(`${BASE_URL}/admin/orders/export?${q.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = params.scope === 'all' ? 'khandani-orders-all.csv' : 'khandani-orders-filtered.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   },
   getOrder: (id: string) => request<AdminOrder>(`/admin/orders/${id}`),
   createOrder: (payload: {
@@ -263,7 +306,83 @@ export const adminApi = {
     request<InventoryAdjustment>('/admin/inventory/adjust', { method: 'POST', body: data }),
 
   // Customers
-  getCustomers: () => request<CustomerRecord[]>('/admin/customers'),
+  getCustomers: (params?: {
+    search?: string;
+    filter?: string;
+    area?: string;
+    date_from?: string;
+    date_to?: string;
+    sort?: string;
+    page?: number;
+    per_page?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.filter) q.set('filter', params.filter);
+    if (params?.area) q.set('area', params.area);
+    if (params?.date_from) q.set('date_from', params.date_from);
+    if (params?.date_to) q.set('date_to', params.date_to);
+    if (params?.sort) q.set('sort', params.sort);
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.per_page) q.set('per_page', String(params.per_page));
+    const qs = q.toString();
+    return request<PaginatedResponse<CustomerRecord>>(`/admin/customers${qs ? `?${qs}` : ''}`);
+  },
+  exportCustomersCsv: async (params: {
+    scope: 'filtered' | 'all';
+    search?: string;
+    filter?: string;
+    area?: string;
+    date_from?: string;
+    date_to?: string;
+    sort?: string;
+  }) => {
+    const q = new URLSearchParams({ scope: params.scope });
+    if (params.search) q.set('search', params.search);
+    if (params.filter) q.set('filter', params.filter);
+    if (params.area) q.set('area', params.area);
+    if (params.date_from) q.set('date_from', params.date_from);
+    if (params.date_to) q.set('date_to', params.date_to);
+    if (params.sort) q.set('sort', params.sort);
+    const token = useAuthStore.getState().token;
+    const res = await fetch(`${BASE_URL}/admin/customers/export?${q.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = params.scope === 'all' ? 'khandani-customers-all.csv' : 'khandani-customers-filtered.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  getCustomer: (id: string) => request<CustomerDetailResponse>(`/admin/customers/${encodeURIComponent(id)}`),
+  updateCustomer: (
+    id: string,
+    payload: {
+      name?: string;
+      phone?: string;
+      email?: string;
+      address?: string;
+      area?: string;
+      notes?: string;
+      tags?: string;
+      is_blacklisted?: boolean;
+    }
+  ) => request<{ updated: boolean; id: string }>(`/admin/customers/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  deleteCustomer: (id: string) =>
+    request<{ deleted: boolean; mode: 'soft_deleted' | 'hard_deleted'; order_count: number }>(
+      `/admin/customers/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+  restoreCustomer: (id: string) =>
+    request<{ restored: boolean }>(`/admin/customers/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  mergeCustomers: (primary_id: string, duplicate_ids: string[]) =>
+    request<{ merged_count: number; primary_id: string }>('/admin/customers/merge', {
+      method: 'POST',
+      body: { primary_id, duplicate_ids },
+    }),
 
   // Couriers
   getCourierStatus: () =>

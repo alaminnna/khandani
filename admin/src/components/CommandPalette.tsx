@@ -48,12 +48,13 @@ export function CommandPalette({
     staleTime: 60_000,
   });
 
-  const { data: customers } = useQuery({
+  const { data: customersResp } = useQuery({
     queryKey: ['cmd-customers'],
-    queryFn: adminApi.getCustomers,
+    queryFn: () => adminApi.getCustomers({ page: 1, per_page: 50 }),
     enabled: open,
     staleTime: 60_000,
   });
+  const customers = customersResp?.items ?? [];
 
   useEffect(() => {
     if (open) {

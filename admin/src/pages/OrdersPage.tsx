@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   Loader2,
@@ -20,12 +22,12 @@ import { adminApi } from '@/lib/api';
 import {
   assetUrl,
   cn,
-  downloadCsv,
   formatBdt,
   formatDateTime,
   formatRelativeTime,
   isPendingOverHours,
 } from '@/lib/utils';
+import { useIsEn } from '@/stores/langStore';
 import type { AdminOrder, CourierProvider, OrderStatus } from '@/types/api';
 import { Button } from '@/components/ui/button';
 import {
@@ -38,58 +40,99 @@ import {
   Textarea,
 } from '@/components/ui/primitives';
 
-const TABS: Array<{ key: string; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'pending', label: 'Pending' },
-  { key: 'confirmed', label: 'Confirmed' },
-  { key: 'shipped', label: 'Shipped' },
-  { key: 'delivered', label: 'Delivered' },
-  { key: 'returned', label: 'Returned' },
-  { key: 'cancelled', label: 'Cancelled' },
+const TABS: Array<{ key: string; en: string; bn: string }> = [
+  { key: 'all', en: 'All', bn: 'সব' },
+  { key: 'pending', en: 'Pending', bn: 'অপেক্ষমাণ' },
+  { key: 'confirmed', en: 'Confirmed', bn: 'নিশ্চিত' },
+  { key: 'shipped', en: 'Shipped', bn: 'পাঠানো হয়েছে' },
+  { key: 'delivered', en: 'Delivered', bn: 'ডেলিভার্ড' },
+  { key: 'returned', en: 'Returned', bn: 'রিটার্নড' },
+  { key: 'cancelled', en: 'Cancelled', bn: 'বাতিল' },
 ];
 
-function areaLabel(area: string | undefined): string {
-  if (area === 'inside_dhaka') return 'Inside Dhaka';
-  if (area === 'dhaka_suburb') return 'Dhaka Suburb';
-  if (area === 'outside_dhaka') return 'Outside Dhaka';
+const PAGE_SIZES = [10, 20, 50, 100];
+
+function areaLabel(area: string | undefined, isEn = true): string {
+  if (area === 'inside_dhaka') return isEn ? 'Inside Dhaka' : 'ঢাকার ভিতরে';
+  if (area === 'dhaka_suburb') return isEn ? 'Dhaka Suburb' : 'ঢাকা উপশহর';
+  if (area === 'outside_dhaka') return isEn ? 'Outside Dhaka' : 'ঢাকার বাইরে';
   return area || '—';
 }
 
 export default function OrdersPage() {
+  const isEn = useIsEn();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [status, setStatus] = useState(searchParams.get('status') || 'all');
-  const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [debouncedSearch, setDebouncedSearch] = useState(search);
-  const [courierFilter, setCourierFilter] = useState('all');
+
+  const status = searchParams.get('status') || 'all';
+  const courierFilter = searchParams.get('courier') || 'all';
+  const dateFrom = searchParams.get('date_from') || '';
+  const dateTo = searchParams.get('date_to') || '';
+  const sort = searchParams.get('sort') || 'newest';
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const perPageRaw = Number(searchParams.get('per_page')) || 20;
+  const perPage = PAGE_SIZES.includes(perPageRaw) ? perPageRaw : 20;
+  const urlSearch = searchParams.get('search') || '';
+
+  const [searchInput, setSearchInput] = useState(urlSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkCourier, setBulkCourier] = useState<CourierProvider>('steadfast');
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<'invoice' | 'label' | null>(null);
+  const [exporting, setExporting] = useState<'filtered' | 'all' | null>(null);
+
+  const updateParams = (patch: Record<string, string | number | null>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null || v === '' || (k === 'status' && v === 'all') || (k === 'courier' && v === 'all') || (k === 'sort' && v === 'newest') || (k === 'page' && Number(v) <= 1) || (k === 'per_page' && Number(v) === 20)) {
+        next.delete(k);
+      } else {
+        next.set(k, String(v));
+      }
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 250);
+    setSearchInput(urlSearch);
+  }, [urlSearch]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (searchInput.trim() !== urlSearch) {
+        updateParams({ search: searchInput.trim() || null, page: 1 });
+      }
+    }, 300);
     return () => clearTimeout(t);
-  }, [search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput]);
 
   const { data: counts } = useQuery({
     queryKey: ['order-counts'],
     queryFn: adminApi.getOrderCounts,
   });
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['orders', { status, search: debouncedSearch, courier: courierFilter }],
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ['orders', { status, search: urlSearch, courier: courierFilter, dateFrom, dateTo, sort, page, perPage }],
     queryFn: () =>
       adminApi.getOrders({
         status,
-        search: debouncedSearch || undefined,
+        search: urlSearch || undefined,
         courier: courierFilter,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
+        sort,
+        page,
+        per_page: perPage,
       }),
-    placeholderData: (prev) => prev,
   });
 
   const orders = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.total_pages ?? 1;
+  const showSkeleton = isLoading || isFetching;
+  const pendingIds = orders.filter((o) => o.status === 'pending').map((o) => o.id);
   const activeOrder = orders.find((o) => o.id === activeOrderId) || null;
 
   const invalidateAll = () => {
@@ -101,15 +144,43 @@ export default function OrdersPage() {
   const bulkConfirmMut = useMutation({
     mutationFn: () => adminApi.bulkConfirmOrders(selectedIds, bulkCourier),
     onSuccess: (res) => {
-      toast.success(`Confirmed ${res.confirmed_count} order(s) with ${bulkCourier}`);
+      toast.success(
+        isEn
+          ? `Confirmed ${res.confirmed_count} order(s) with ${bulkCourier}`
+          : `${res.confirmed_count}টি অর্ডার ${bulkCourier}-এ নিশ্চিত হয়েছে`
+      );
       setSelectedIds([]);
       invalidateAll();
     },
   });
 
+  const handleExport = async (scope: 'filtered' | 'all') => {
+    setExporting(scope);
+    try {
+      await adminApi.exportOrdersCsv({
+        scope,
+        status: scope === 'filtered' ? status : undefined,
+        search: scope === 'filtered' ? urlSearch || undefined : undefined,
+        courier: scope === 'filtered' ? courierFilter : undefined,
+        date_from: scope === 'filtered' ? dateFrom || undefined : undefined,
+        date_to: scope === 'filtered' ? dateTo || undefined : undefined,
+        sort,
+      });
+      toast.success(
+        isEn
+          ? `Exported ${scope === 'all' ? 'all' : 'filtered'} orders CSV`
+          : `${scope === 'all' ? 'সব' : 'ফিল্টার করা'} অর্ডার CSV ডাউনলোড হয়েছে`
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : isEn ? 'Export failed' : 'এক্সপোর্ট ব্যর্থ হয়েছে');
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const toggleSelectAll = () => {
-    const pendingIds = orders.filter((o) => o.status === 'pending').map((o) => o.id);
-    if (selectedIds.length === pendingIds.length && pendingIds.length > 0) {
+    if (pendingIds.length === 0) return;
+    if (selectedIds.length === pendingIds.length) {
       setSelectedIds([]);
     } else {
       setSelectedIds(pendingIds);
@@ -122,72 +193,77 @@ export default function OrdersPage() {
     );
   };
 
+  const hasFilters =
+    status !== 'all' ||
+    urlSearch !== '' ||
+    courierFilter !== 'all' ||
+    dateFrom !== '' ||
+    dateTo !== '' ||
+    sort !== 'newest';
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Orders</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{isEn ? 'Orders' : 'অর্ডার সমূহ'}</h1>
           <p className="text-sm text-muted-foreground">
-            Manage, confirm via Steadfast/Pathao, export CSV, print A4 invoices & 3-inch thermal labels.
+            {isEn
+              ? 'Server-paginated orders with filters, courier dispatch, CSV export & invoice printing.'
+              : 'সার্ভার পেজিনেশন, ফিল্টার, কুরিয়ার কনফার্ম, CSV এক্সপোর্ট ও ইনভয়েস প্রিন্ট।'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              downloadCsv(
-                `khandani-orders-${status}.csv`,
-                orders.map((o) => ({
-                  order_number: o.order_number,
-                  customer: o.customer_name,
-                  phone: o.phone,
-                  area: o.area,
-                  status: o.status,
-                  courier: o.courier || '',
-                  tracking_code: o.tracking_code || '',
-                  total_bdt: o.total,
-                  created_at: o.created_at,
-                }))
-              )
-            }
-            disabled={orders.length === 0}
+            onClick={() => handleExport('filtered')}
+            disabled={exporting !== null || total === 0}
           >
-            <Download className="h-3.5 w-3.5" /> Export CSV
+            {exporting === 'filtered' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            {isEn ? `Export Filtered (${total})` : `ফিল্টার CSV (${total})`}
           </Button>
-          <a
-            href="/orders/new"
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleExport('all')}
+            disabled={exporting !== null}
+          >
+            {exporting === 'all' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            {isEn ? 'Export All' : 'সব CSV'}
+          </Button>
+          <Link
+            to="/orders/new"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 whitespace-nowrap"
           >
-            + New Order
-          </a>
+            {isEn ? '+ New Order' : '+ নতুন অর্ডার'}
+          </Link>
           {selectedIds.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-accent px-3 py-2">
-            <span className="text-xs font-semibold">
-              {selectedIds.length} selected
-            </span>
-            <select
-              value={bulkCourier}
-              onChange={(e) => setBulkCourier(e.target.value as CourierProvider)}
-              className="h-8 rounded-md border border-input bg-card px-2 text-xs"
-            >
-              <option value="steadfast">Steadfast</option>
-              <option value="pathao">Pathao</option>
-            </select>
-            <Button
-              size="sm"
-              onClick={() => bulkConfirmMut.mutate()}
-              disabled={bulkConfirmMut.isPending}
-            >
-              {bulkConfirmMut.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              )}
-              Bulk Confirm
-            </Button>
-          </div>
-        )}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-accent px-3 py-2">
+              <span className="text-xs font-semibold">
+                {isEn ? `${selectedIds.length} selected` : `${selectedIds.length}টি নির্বাচিত`}
+              </span>
+              <select
+                value={bulkCourier}
+                onChange={(e) => setBulkCourier(e.target.value as CourierProvider)}
+                className="h-8 rounded-md border border-input bg-card px-2 text-xs"
+              >
+                <option value="steadfast">Steadfast</option>
+                <option value="pathao">Pathao</option>
+              </select>
+              <Button
+                size="sm"
+                onClick={() => bulkConfirmMut.mutate()}
+                disabled={bulkConfirmMut.isPending}
+              >
+                {bulkConfirmMut.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                {isEn ? 'Bulk Confirm' : 'বাল্ক কনফার্ম'}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -200,12 +276,8 @@ export default function OrdersPage() {
               key={t.key}
               type="button"
               onClick={() => {
-                setStatus(t.key);
                 setSelectedIds([]);
-                const next = new URLSearchParams(searchParams);
-                if (t.key === 'all') next.delete('status');
-                else next.set('status', t.key);
-                setSearchParams(next, { replace: true });
+                updateParams({ status: t.key, page: 1 });
               }}
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
@@ -214,7 +286,7 @@ export default function OrdersPage() {
                   : 'border-border bg-card hover:bg-muted'
               )}
             >
-              {t.label}
+              {isEn ? t.en : t.bn}
               <span
                 className={cn(
                   'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums',
@@ -229,54 +301,87 @@ export default function OrdersPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Order #, customer name, phone, tracking code..."
+            type="text"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={
+              isEn
+                ? 'Order #, name, phone, tracking...'
+                : 'অর্ডার #, নাম, ফোন, ট্র্যাকিং...'
+            }
             className="pl-9"
           />
         </div>
         <select
           value={courierFilter}
           onChange={(e) => {
-            setCourierFilter(e.target.value);
             setSelectedIds([]);
+            updateParams({ courier: e.target.value, page: 1 });
           }}
-          aria-label="Filter by courier"
-          className="h-9 rounded-lg border border-input bg-card px-3 text-sm"
+          aria-label={isEn ? 'Filter by courier' : 'কুরিয়ার ফিল্টার'}
+          className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium"
         >
-          <option value="all">All Couriers</option>
+          <option value="all">{isEn ? 'All Couriers' : 'সব কুরিয়ার'}</option>
           <option value="steadfast">Steadfast</option>
           <option value="pathao">Pathao</option>
+          <option value="none">{isEn ? 'Unassigned' : 'কুরিয়ার নেই'}</option>
         </select>
-        {(status !== 'all' || search.trim() !== '' || courierFilter !== 'all') && (
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => updateParams({ date_from: e.target.value || null, page: 1 })}
+          aria-label={isEn ? 'From date' : 'শুরুর তারিখ'}
+          className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs"
+        />
+        <input
+          type="date"
+          value={dateTo}
+          onChange={(e) => updateParams({ date_to: e.target.value || null, page: 1 })}
+          aria-label={isEn ? 'To date' : 'শেষ তারিখ'}
+          className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs"
+        />
+        <select
+          value={sort}
+          onChange={(e) => updateParams({ sort: e.target.value, page: 1 })}
+          aria-label={isEn ? 'Sort orders' : 'সাজান'}
+          className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium"
+        >
+          <option value="newest">{isEn ? 'Newest first' : 'নতুন আগে'}</option>
+          <option value="oldest">{isEn ? 'Oldest first' : 'পুরাতন আগে'}</option>
+          <option value="total_desc">{isEn ? 'Total: High → Low' : 'মোট: বেশি → কম'}</option>
+          <option value="total_asc">{isEn ? 'Total: Low → High' : 'মোট: কম → বেশি'}</option>
+        </select>
+        {hasFilters && (
           <Button
             variant="outline"
             size="sm"
             onClick={() => {
-              setStatus('all');
-              setSearch('');
-              setDebouncedSearch('');
-              setCourierFilter('all');
+              setSearchInput('');
               setSelectedIds([]);
               setSearchParams({}, { replace: true });
             }}
           >
-            <X className="h-3.5 w-3.5" /> Clear filters
+            <X className="h-3.5 w-3.5" /> {isEn ? 'Clear' : 'রিসেট'}
           </Button>
         )}
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {data?.total ?? orders.length} matching
+          {showSkeleton
+            ? isEn
+              ? 'Loading...'
+              : 'লোড হচ্ছে...'
+            : isEn
+            ? `${total} matching`
+            : `মোট ${total}টি`}
         </span>
       </div>
 
       {/* Phone Card View (zero horizontal table overflow on mobile) */}
       <div className="space-y-3 md:hidden">
-        {isLoading ? (
+        {showSkeleton ? (
           Array.from({ length: 4 }).map((_, i) => (
             <Card key={`mob-skel-${i}`} className="p-4 space-y-2.5">
               <div className="flex justify-between">
@@ -294,7 +399,7 @@ export default function OrdersPage() {
           ))
         ) : orders.length === 0 ? (
           <Card className="p-8 text-center text-sm text-muted-foreground">
-            No matching orders found.
+            {isEn ? 'No matching orders found.' : 'কোনো মিল থাকা অর্ডার পাওয়া যায়নি।'}
           </Card>
         ) : (
           orders.map((o) => (
@@ -319,7 +424,7 @@ export default function OrdersPage() {
                     checked={selectedIds.includes(o.id)}
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => toggleSelectOne(o.id)}
-                    aria-label={`Select order ${o.order_number}`}
+                    aria-label={isEn ? `Select order ${o.order_number}` : `অর্ডার ${o.order_number} নির্বাচন`}
                   />
                   <Link
                     to={`/orders/${o.id}`}
@@ -336,7 +441,7 @@ export default function OrdersPage() {
                   <p className="text-sm font-semibold truncate">{o.customer_name}</p>
                   <p className="font-mono text-xs text-muted-foreground">{o.phone}</p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {areaLabel(o.area)} · {formatRelativeTime(o.created_at)}
+                    {areaLabel(o.area, isEn)} · {formatRelativeTime(o.created_at)}
                   </p>
                 </div>
                 <p className="text-base font-bold tabular-nums shrink-0">
@@ -357,26 +462,34 @@ export default function OrdersPage() {
                 <th className="px-4 py-3 w-10">
                   <input
                     type="checkbox"
-                    aria-label="Select all pending orders"
+                    disabled={pendingIds.length === 0}
+                    title={
+                      pendingIds.length === 0
+                        ? isEn
+                          ? 'No pending orders on this page'
+                          : 'এই পৃষ্ঠায় কোনো অপেক্ষমাণ অর্ডার নেই'
+                        : isEn
+                        ? 'Select all pending orders'
+                        : 'সব অপেক্ষমাণ অর্ডার নির্বাচন'
+                    }
+                    aria-label={isEn ? 'Select all pending orders' : 'সব অপেক্ষমাণ অর্ডার নির্বাচন'}
                     checked={
-                      orders.some((o) => o.status === 'pending') &&
-                      selectedIds.length ===
-                        orders.filter((o) => o.status === 'pending').length
+                      pendingIds.length > 0 && selectedIds.length === pendingIds.length
                     }
                     onChange={toggleSelectAll}
                   />
                 </th>
-                <th className="px-4 py-3 font-semibold">Order</th>
-                <th className="px-4 py-3 font-semibold">Customer</th>
-                <th className="px-4 py-3 font-semibold">Area</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Courier / Tracking</th>
-                <th className="px-4 py-3 font-semibold text-right">Total</th>
-                <th className="px-4 py-3 font-semibold">Date</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Order' : 'অর্ডার'}</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Customer' : 'গ্রাহক'}</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Area' : 'এলাকা'}</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Status' : 'অবস্থা'}</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Courier / Tracking' : 'কুরিয়ার / ট্র্যাকিং'}</th>
+                <th className="px-4 py-3 font-semibold text-right">{isEn ? 'Total' : 'মোট'}</th>
+                <th className="px-4 py-3 font-semibold">{isEn ? 'Date' : 'তারিখ'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {isLoading ? (
+              {showSkeleton ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={`skel-${i}`}>
                     <td className="px-4 py-3"><div className="adm-shimmer h-4 w-4 rounded" /></td>
@@ -395,7 +508,7 @@ export default function OrdersPage() {
               ) : orders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
-                    No matching orders found.
+                    {isEn ? 'No matching orders found.' : 'কোনো মিল থাকা অর্ডার পাওয়া যায়নি।'}
                   </td>
                 </tr>
               ) : (
@@ -489,6 +602,64 @@ export default function OrdersPage() {
           </table>
         </div>
       </Card>
+
+      {/* Server Pagination */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <span>{isEn ? 'Rows per page:' : 'প্রতি পৃষ্ঠায়:'}</span>
+          <select
+            value={perPage}
+            onChange={(e) => {
+              setSelectedIds([]);
+              updateParams({ per_page: Number(e.target.value), page: 1 });
+            }}
+            aria-label={isEn ? 'Rows per page' : 'প্রতি পৃষ্ঠায় সারি'}
+            className="h-8 rounded-md border border-input bg-background px-2 text-xs font-semibold text-foreground"
+          >
+            {PAGE_SIZES.map((sz) => (
+              <option key={sz} value={sz}>
+                {sz}
+              </option>
+            ))}
+          </select>
+          <span className="tabular-nums">
+            {total === 0
+              ? isEn
+                ? '0 of 0'
+                : '০ / ০'
+              : isEn
+              ? `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} of ${total}`
+              : `${(page - 1) * perPage + 1}–${Math.min(page * perPage, total)} / মোট ${total}`}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page <= 1 || showSkeleton}
+            onClick={() => {
+              setSelectedIds([]);
+              updateParams({ page: page - 1 });
+            }}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" /> {isEn ? 'Prev' : 'আগে'}
+          </Button>
+          <span className="px-2 font-semibold tabular-nums">
+            {isEn ? `Page ${page} / ${totalPages}` : `পৃষ্ঠা ${page} / ${totalPages}`}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page >= totalPages || showSkeleton}
+            onClick={() => {
+              setSelectedIds([]);
+              updateParams({ page: page + 1 });
+            }}
+          >
+            {isEn ? 'Next' : 'পরে'} <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
 
       {/* Order Detail Drawer */}
       {activeOrder && (

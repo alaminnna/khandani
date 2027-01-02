@@ -151,6 +151,7 @@ async fn main() {
         .route("/admin/auth/change-password", post(routes::admin::change_password))
         .route("/admin/dashboard", get(routes::admin::get_dashboard))
         .route("/admin/orders/counts", get(routes::admin::get_order_counts))
+        .route("/admin/orders/export", get(routes::admin::export_orders_csv))
         .route("/admin/orders", get(routes::admin::get_orders).post(routes::admin::create_admin_order))
         .route(
             "/admin/orders/{id}",
@@ -164,6 +165,15 @@ async fn main() {
         .route("/admin/inventory", get(routes::admin::get_inventory))
         .route("/admin/inventory/adjust", post(routes::admin::adjust_inventory))
         .route("/admin/customers", get(routes::admin::get_customers))
+        .route("/admin/customers/export", get(routes::admin::export_customers_csv))
+        .route("/admin/customers/merge", post(routes::admin::merge_customers))
+        .route(
+            "/admin/customers/{id}",
+            get(routes::admin::get_customer_by_id)
+                .patch(routes::admin::update_customer)
+                .delete(routes::admin::delete_customer),
+        )
+        .route("/admin/customers/{id}/restore", post(routes::admin::restore_customer))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
         .route("/admin/reports/summary", get(routes::admin::get_reports_summary))
         .route(

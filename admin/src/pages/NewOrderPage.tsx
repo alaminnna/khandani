@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -66,15 +66,33 @@ export default function NewOrderPage() {
   const [productSearch, setProductSearch] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
 
+  const prefillId = sp.get('customer_id') || '';
+  const { data: prefillDetail } = useQuery({
+    queryKey: ['admin-customer-prefill', prefillId],
+    queryFn: () => adminApi.getCustomer(prefillId),
+    enabled: Boolean(prefillId),
+    staleTime: 60_000,
+  });
+
   const { data: products = [] } = useQuery({
     queryKey: ['admin-products'],
     queryFn: adminApi.getProducts,
   });
 
-  const { data: customers = [] } = useQuery({
-    queryKey: ['admin-customers'],
-    queryFn: adminApi.getCustomers,
+  const { data: customersResp } = useQuery({
+    queryKey: ['admin-customers', 'lookup'],
+    queryFn: () => adminApi.getCustomers({ page: 1, per_page: 100 }),
   });
+  const customers = customersResp?.items ?? [];
+
+  useEffect(() => {
+    if (prefillDetail?.customer) {
+      setCustomerName((v) => v || prefillDetail.customer.name || '');
+      setPhone((v) => v || prefillDetail.customer.phone || '');
+      setAddress((v) => v || prefillDetail.customer.address || '');
+      if (prefillDetail.customer.area) setArea(prefillDetail.customer.area);
+    }
+  }, [prefillDetail]);
 
   const activeVariants = useMemo(() => {
     const q = productSearch.trim().toLowerCase();

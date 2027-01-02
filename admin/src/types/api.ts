@@ -627,13 +627,61 @@ export interface CustomerRecord {
   id: string;
   name: string;
   phone: string;
+  email?: string;
   address: string;
   area: DeliveryArea;
+  notes?: string;
+  tags?: string;
   order_count: number;
+  active_order_count?: number;
+  total_orders?: number;
+  delivered_count?: number;
+  returned_count?: number;
+  cancelled_count?: number;
   total_spent_bdt: number;
+  delivered_spent_bdt?: number;
+  active_spent_bdt?: number;
   return_count: number;
   blacklisted: boolean;
+  deleted_at?: string | null;
   last_order_at: string;
+}
+
+export interface CustomerDetailResponse {
+  customer: CustomerRecord;
+  orders: Array<{
+    id: string;
+    order_number: string;
+    status: OrderStatus;
+    address: string;
+    area: DeliveryArea;
+    subtotal: number;
+    delivery_charge: number;
+    total: number;
+    created_at: string;
+  }>;
+  addresses: Array<{
+    address: string;
+    area: DeliveryArea;
+    last_used_at: string;
+    count: number;
+  }>;
+  reviews: Array<{
+    id: string;
+    product_id: string;
+    product_name: string;
+    rating: number;
+    comment: string;
+    status: 'pending' | 'approved' | 'rejected';
+    owner_reply: string | null;
+    verified_buyer: boolean;
+    created_at: string;
+  }>;
+  duplicates: Array<{
+    id: string;
+    name: string;
+    phone: string;
+  }>;
 }
 
 export interface ReportsData {
