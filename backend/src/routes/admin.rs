@@ -3320,19 +3320,19 @@ pub async fn upload_media(
         .map_err(|e| (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))))?;
 
     let id = format!("media-{}", uuid::Uuid::new_v4().simple());
-    let cdn_base = state.config.b2_public_cdn_base.trim();
-    let public_url = if cdn_base.is_empty() || cdn_base.contains("backblazeb2.com") || cdn_base.contains("r2.dev") {
-        let origin = state
-            .config
-            .server_urls
-            .first()
-            .map(|s| s.trim_end_matches('/').to_string())
-            .filter(|s| !s.is_empty() && !s.contains("localhost") && !s.contains("127.0.0.1"))
-            .unwrap_or_else(|| "https://khandani.onrender.com".to_string());
-        format!("{origin}/api/v1/media/{safe_name}")
+    let cdn_base = state.config.b2_public_cdn_base.trim().trim_end_matches('/');
+    let cdn_origin = if cdn_base.is_empty()
+        || cdn_base.contains("backblazeb2.com")
+        || cdn_base.contains("r2.dev")
+        || cdn_base.contains("api.khandanifood")
+        || cdn_base.contains("localhost")
+        || cdn_base.contains("127.0.0.1")
+    {
+        "https://cdn.khandanifood.bd"
     } else {
-        crate::services::media::build_b2_public_url(cdn_base, &remote_path)
+        cdn_base
     };
+    let public_url = format!("{cdn_origin}/api/v1/media/{safe_name}");
     sqlx::query(
         "INSERT INTO media (id, filename, url, size_bytes, width, height, mime_type, alt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )

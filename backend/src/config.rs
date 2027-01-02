@@ -71,7 +71,11 @@ impl Config {
             b2_bucket_id: env::var("B2_BUCKET_ID").unwrap_or_default(),
             b2_key_id: env::var("B2_KEY_ID").unwrap_or_default(),
             b2_application_key: env::var("B2_APPLICATION_KEY").unwrap_or_default(),
-            b2_public_cdn_base: env::var("B2_PUBLIC_CDN_BASE").unwrap_or_default(),
+            b2_public_cdn_base: env::var("B2_PUBLIC_CDN_BASE")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "https://cdn.khandanifood.bd".to_string()),
             mail_from: env::var("MAIL_FROM")
                 .unwrap_or_else(|_| "info@khandanifood.bd".to_string()),
             mail_from_name: env::var("MAIL_FROM_NAME")

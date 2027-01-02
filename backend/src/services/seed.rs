@@ -43,10 +43,33 @@ pub async fn ensure_admin_user(pool: &MySqlPool) {
     }
 }
 
+/// Idempotent repair: rewrite any legacy api.khandanifood.{bd,com} media URLs
+/// to the live Cloudflare CDN proxy (https://cdn.khandanifood.bd/api/v1/media/...).
+pub async fn migrate_media_urls_to_cdn(pool: &MySqlPool) {
+    let repairs = [
+        "UPDATE media SET url = REPLACE(REPLACE(url, 'https://api.khandanifood.bd', 'https://cdn.khandanifood.bd'), 'http://api.khandanifood.bd', 'https://cdn.khandanifood.bd') WHERE url LIKE '%api.khandanifood.bd%'",
+        "UPDATE media SET url = REPLACE(REPLACE(url, 'https://api.khandanifood.com', 'https://cdn.khandanifood.bd'), 'http://api.khandanifood.com', 'https://cdn.khandanifood.bd') WHERE url LIKE '%api.khandanifood.com%'",
+        "UPDATE products SET images_json = REPLACE(REPLACE(CAST(images_json AS CHAR), 'https://api.khandanifood.bd', 'https://cdn.khandanifood.bd'), 'https://api.khandanifood.com', 'https://cdn.khandanifood.bd') WHERE CAST(images_json AS CHAR) LIKE '%api.khandanifood.%'",
+        "UPDATE product_variants SET image = REPLACE(REPLACE(image, 'https://api.khandanifood.bd', 'https://cdn.khandanifood.bd'), 'https://api.khandanifood.com', 'https://cdn.khandanifood.bd') WHERE image LIKE '%api.khandanifood.%'",
+        "UPDATE categories SET image = REPLACE(REPLACE(image, 'https://api.khandanifood.bd', 'https://cdn.khandanifood.bd'), 'https://api.khandanifood.com', 'https://cdn.khandanifood.bd') WHERE image LIKE '%api.khandanifood.%'",
+        "UPDATE hero_slides SET image = REPLACE(REPLACE(image, 'https://api.khandanifood.bd', 'https://cdn.khandanifood.bd'), 'https://api.khandanifood.com', 'https://cdn.khandanifood.bd') WHERE image LIKE '%api.khandanifood.%'",
+    ];
+    for q in repairs {
+        match sqlx::query(q).execute(pool).await {
+            Ok(res) if res.rows_affected() > 0 => {
+                info!("Migrated {} row(s) from api.khandanifood.* to cdn.khandanifood.bd", res.rows_affected());
+            }
+            Err(e) => warn!("Media URL migration skipped: {e}"),
+            _ => {}
+        }
+    }
+}
+
 /// Idempotent real catalog + settings seed (never inserts fake orders or reviews).
 /// Runs safely on every boot against TiDB Cloud / MySQL 8.
 pub async fn run_seed_if_connected(pool: &MySqlPool) {
     ensure_admin_user(pool).await;
+    migrate_media_urls_to_cdn(pool).await;
     let cat_count: Result<(i64,), _> = sqlx::query_as("SELECT COUNT(*) FROM categories")
         .fetch_one(pool)
         .await;

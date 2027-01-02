@@ -44,26 +44,42 @@ export function isPendingOverHours(iso: string, hours = 2): boolean {
   return Date.now() - new Date(iso).getTime() > hours * 3600 * 1000;
 }
 
-const ADMIN_API_BASE = (
-  import.meta.env.VITE_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+const MEDIA_CDN_BASE = (
+  import.meta.env.VITE_MEDIA_CDN_BASE || 'https://cdn.khandanifood.bd'
 ).replace(/\/+$/, '');
 
 export function mediaProxyUrl(filenameOrUrl: string | null | undefined): string {
   if (!filenameOrUrl) return '/images/khandani-logo.png';
   const clean = filenameOrUrl.split('?')[0].split('/').filter(Boolean).pop() || '';
   if (!clean) return '/images/khandani-logo.png';
-  return `${ADMIN_API_BASE}/media/${encodeURIComponent(clean)}`;
+  return `${MEDIA_CDN_BASE}/api/v1/media/${encodeURIComponent(clean)}`;
 }
 
 export function assetUrl(path: string | null | undefined): string {
   if (!path) return '/images/khandani-logo.png';
-  if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) {
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    try {
+      const u = new URL(path);
+      if (
+        u.hostname.endsWith('.r2.dev') ||
+        u.hostname === 'api.khandanifood.bd' ||
+        u.hostname === 'api.khandanifood.com'
+      ) {
+        const filename = u.pathname.split('/').filter(Boolean).pop();
+        if (filename) return `${MEDIA_CDN_BASE}/api/v1/media/${encodeURIComponent(filename)}`;
+      }
+    } catch {
+      // fall through
+    }
+    return path;
+  }
+  if (path.startsWith('data:')) {
     return path;
   }
   const clean = path.replace(/^\/+/, '');
   if (clean.startsWith('api/v1/media/')) {
     const filename = clean.slice('api/v1/media/'.length);
-    return `${ADMIN_API_BASE}/media/${encodeURIComponent(filename)}`;
+    return `${MEDIA_CDN_BASE}/api/v1/media/${encodeURIComponent(filename)}`;
   }
   return clean.startsWith('images/') ? `/${clean}` : `/images/${clean}`;
 }

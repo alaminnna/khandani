@@ -13,9 +13,13 @@ export function isValidBdPhone(phone: string): boolean {
   return /^01[3-9]\d{8}$/.test(phone.replace(/[^\d]/g, ''));
 }
 
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || 'https://khandani.onrender.com/api/v1'
+const MEDIA_CDN_BASE = (
+  process.env.NEXT_PUBLIC_MEDIA_CDN_BASE || 'https://cdn.khandanifood.bd'
 ).replace(/\/+$/, '');
+
+function cdnMediaUrl(filename: string): string {
+  return `${MEDIA_CDN_BASE}/api/v1/media/${encodeURIComponent(filename)}`;
+}
 
 export function assetUrl(path: string | null | undefined): string {
   if (!path) return '/images/202611181035_product-1l-card.png';
@@ -24,9 +28,13 @@ export function assetUrl(path: string | null | undefined): string {
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     try {
       const u = new URL(trimmed);
-      if (u.hostname.endsWith('.r2.dev')) {
+      if (
+        u.hostname.endsWith('.r2.dev') ||
+        u.hostname === 'api.khandanifood.bd' ||
+        u.hostname === 'api.khandanifood.com'
+      ) {
         const filename = u.pathname.split('/').filter(Boolean).pop();
-        if (filename) return `${API_BASE}/media/${encodeURIComponent(filename)}`;
+        if (filename) return cdnMediaUrl(filename);
       }
     } catch {
       // fall through
@@ -38,12 +46,10 @@ export function assetUrl(path: string | null | undefined): string {
   }
   const clean = trimmed.replace(/^\/+/, '');
   if (clean.startsWith('api/v1/media/')) {
-    const filename = clean.slice('api/v1/media/'.length);
-    return `${API_BASE}/media/${encodeURIComponent(filename)}`;
+    return cdnMediaUrl(clean.slice('api/v1/media/'.length));
   }
   if (clean.startsWith('media/')) {
-    const filename = clean.slice('media/'.length);
-    return `${API_BASE}/media/${encodeURIComponent(filename)}`;
+    return cdnMediaUrl(clean.slice('media/'.length));
   }
   if (trimmed.startsWith('/')) {
     return trimmed;
