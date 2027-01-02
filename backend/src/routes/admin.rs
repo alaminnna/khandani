@@ -898,9 +898,10 @@ pub async fn list_categories(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _c = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, i32, bool, i64)>(
-        "SELECT c.id, c.name, c.name_bn, c.slug, c.sort, c.show_on_website, \
-         (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) \
+    let rows = sqlx::query_as::<_, (String, String, String, String, Option<String>, i32, bool, i64, i64)>(
+        "SELECT c.id, c.name, c.name_bn, c.slug, c.image, c.sort, c.show_on_website, \
+         (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.status = 'Active'), \
+         (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.status = 'Archived') \
          FROM categories c ORDER BY c.sort ASC",
     )
     .fetch_all(pool)
@@ -908,8 +909,20 @@ pub async fn list_categories(
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, name_bn, slug, sort, show_on_website, product_count)| {
-            json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show_on_website, "product_count": product_count })
+        .map(|(id, name, name_bn, slug, image, sort, show_on_website, active_count, archived_count)| {
+            json!({
+                "id": id,
+                "name": name,
+                "name_bn": name_bn,
+                "slug": slug,
+                "image": image,
+                "sort": sort,
+                "show_on_website": show_on_website,
+                "product_count": active_count,
+                "active_count": active_count,
+                "archived_count": archived_count,
+                "total_count": active_count + archived_count,
+            })
         })
         .collect();
     Ok(Json(json!(items)))
@@ -938,12 +951,20 @@ pub async fn create_category(
     let slug = body
         .slug
         .as_deref()
-        .map(str::trim)
+        .map(slugify)
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_lowercase().replace(' ', "-"))
-        .unwrap_or_else(|| name.to_lowercase().replace(' ', "-"));
+        .unwrap_or_else(|| {
+            let s = slugify(&name);
+            if s.is_empty() { id.clone() } else { s }
+        });
     let sort = body.sort.unwrap_or(10);
     let show = body.show_on_website.unwrap_or(true);
+    let image = body
+        .image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
     sqlx::query(
         "INSERT INTO categories (id, name, name_bn, slug, image, sort, show_on_website) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -952,7 +973,7 @@ pub async fn create_category(
     .bind(&name)
     .bind(&name_bn)
     .bind(&slug)
-    .bind(&body.image)
+    .bind(&image)
     .bind(sort)
     .bind(show)
     .execute(pool)
@@ -960,8 +981,25 @@ pub async fn create_category(
     .map_err(db_err)?;
 
     state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(
+        &state,
+        vec!["/".into(), "/products".into(), "/sitemap.xml".into(), format!("/category/{slug}")],
+        vec!["bootstrap".into(), "categories".into(), "products".into()],
+    );
     write_audit(pool, &claims, "create", &format!("categories/{id}"), json!({ "name": name })).await;
-    Ok(Json(json!({ "id": id, "name": name, "name_bn": name_bn, "slug": slug, "sort": sort, "show_on_website": show, "product_count": 0 })))
+    Ok(Json(json!({
+        "id": id,
+        "name": name,
+        "name_bn": name_bn,
+        "slug": slug,
+        "image": image,
+        "sort": sort,
+        "show_on_website": show,
+        "product_count": 0,
+        "active_count": 0,
+        "archived_count": 0,
+        "total_count": 0,
+    })))
 }
 
 pub async fn delete_category(
@@ -990,8 +1028,20 @@ pub async fn delete_category(
         ));
     }
 
+    let old_slug: Option<String> = sqlx::query_scalar("SELECT slug FROM categories WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
     sqlx::query("DELETE FROM categories WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
     state.invalidate_bootstrap_cache().await;
+    let mut paths = vec!["/".into(), "/products".into(), "/sitemap.xml".into()];
+    if let Some(s) = old_slug {
+        paths.push(format!("/category/{s}"));
+    }
+    spawn_next_revalidate(&state, paths, vec!["bootstrap".into(), "categories".into(), "products".into()]);
     write_audit(pool, &claims, "delete", &format!("categories/{id}"), json!({})).await;
     Ok(Json(json!({ "deleted": true })))
 }
@@ -1000,6 +1050,8 @@ pub async fn delete_category(
 pub struct CategoryPatch {
     pub name: Option<String>,
     pub name_bn: Option<String>,
+    pub slug: Option<String>,
+    pub image: Option<String>,
     pub sort: Option<i32>,
     pub show_on_website: Option<bool>,
 }
@@ -1012,12 +1064,51 @@ pub async fn patch_category(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    if let Some(n) = &body.name { sqlx::query("UPDATE categories SET name = ? WHERE id = ?").bind(n).bind(&id).execute(pool).await.map_err(db_err)?; }
-    if let Some(nb) = &body.name_bn { sqlx::query("UPDATE categories SET name_bn = ? WHERE id = ?").bind(nb).bind(&id).execute(pool).await.map_err(db_err)?; }
-    if let Some(s) = body.sort { sqlx::query("UPDATE categories SET sort = ? WHERE id = ?").bind(s).bind(&id).execute(pool).await.map_err(db_err)?; }
-    if let Some(sw) = body.show_on_website { sqlx::query("UPDATE categories SET show_on_website = ? WHERE id = ?").bind(sw).bind(&id).execute(pool).await.map_err(db_err)?; }
+    let old_slug: Option<String> = sqlx::query_scalar("SELECT slug FROM categories WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(n) = &body.name {
+        sqlx::query("UPDATE categories SET name = ? WHERE id = ?").bind(n.trim()).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(nb) = &body.name_bn {
+        sqlx::query("UPDATE categories SET name_bn = ? WHERE id = ?").bind(nb.trim()).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    let mut new_slug_opt = None;
+    if let Some(sl) = &body.slug {
+        let clean = slugify(sl);
+        if !clean.is_empty() {
+            sqlx::query("UPDATE categories SET slug = ? WHERE id = ?").bind(&clean).bind(&id).execute(pool).await.map_err(db_err)?;
+            new_slug_opt = Some(clean);
+        }
+    }
+    if let Some(img) = &body.image {
+        let trimmed = img.trim();
+        if trimmed.is_empty() {
+            sqlx::query("UPDATE categories SET image = NULL WHERE id = ?").bind(&id).execute(pool).await.map_err(db_err)?;
+        } else {
+            sqlx::query("UPDATE categories SET image = ? WHERE id = ?").bind(trimmed).bind(&id).execute(pool).await.map_err(db_err)?;
+        }
+    }
+    if let Some(s) = body.sort {
+        sqlx::query("UPDATE categories SET sort = ? WHERE id = ?").bind(s).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
+    if let Some(sw) = body.show_on_website {
+        sqlx::query("UPDATE categories SET show_on_website = ? WHERE id = ?").bind(sw).bind(&id).execute(pool).await.map_err(db_err)?;
+    }
     state.invalidate_bootstrap_cache().await;
-    write_audit(pool, &claims, "update", &format!("categories/{id}"), json!({})).await;
+    let mut paths = vec!["/".into(), "/products".into(), "/sitemap.xml".into()];
+    if let Some(os) = old_slug {
+        paths.push(format!("/category/{os}"));
+    }
+    if let Some(ns) = new_slug_opt {
+        paths.push(format!("/category/{ns}"));
+    }
+    spawn_next_revalidate(&state, paths, vec!["bootstrap".into(), "categories".into(), "products".into()]);
+    write_audit(pool, &claims, "update", &format!("categories/{id}"), json!({ "show_on_website": body.show_on_website })).await;
     Ok(Json(json!({ "updated": true, "id": id })))
 }
 
@@ -2506,7 +2597,7 @@ pub async fn get_dashboard(
     let low_rows = sqlx::query_as::<_, (String, String, String, String, i32)>(
         "SELECT v.id, p.name, v.size, v.sku, v.stock \
          FROM product_variants v JOIN products p ON p.id = v.product_id \
-         WHERE p.status = 'Active' AND v.stock <= 15 ORDER BY v.stock ASC LIMIT 10",
+         WHERE p.status = 'Active' AND v.stock <= 50 ORDER BY v.stock ASC LIMIT 10",
     )
     .fetch_all(pool)
     .await
@@ -2688,7 +2779,8 @@ pub async fn get_inventory(
     let _claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let rows = sqlx::query_as::<_, (String, String, String, String, String, String, String, i32, i32, Option<String>)>(
-        "SELECT v.id, p.id, p.name, COALESCE(c.name, ''), p.status, v.size, v.sku, v.price_bdt, v.stock, v.image \
+        "SELECT v.id, p.id, p.name, COALESCE(c.name, ''), p.status, v.size, v.sku, v.price_bdt, v.stock, \
+         COALESCE(NULLIF(v.image, ''), NULL) \
          FROM product_variants v \
          JOIN products p ON p.id = v.product_id \
          LEFT JOIN categories c ON c.id = p.category_id \
@@ -2715,7 +2807,143 @@ pub async fn get_inventory(
             })
         })
         .collect();
-    Ok(Json(json!({ "rows": out_rows, "adjustments": [] })))
+
+    let adj_rows = sqlx::query_as::<_, (String, String, String, String, i32, String, Option<String>, Option<i32>, Option<i32>, String)>(
+        "SELECT a.id, a.variant_id, COALESCE(p.name, 'Unknown'), COALESCE(v.size, ''), a.delta, a.reason, a.actor, a.previous_stock, a.new_stock, CAST(a.created_at AS CHAR) \
+         FROM inventory_adjustments a \
+         LEFT JOIN product_variants v ON v.id = a.variant_id \
+         LEFT JOIN products p ON p.id = v.product_id \
+         ORDER BY a.created_at DESC LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let adjustments: Vec<Value> = adj_rows
+        .into_iter()
+        .map(|(id, variant_id, product_name, size, delta, reason, actor, previous_stock, new_stock, created_at)| {
+            json!({
+                "id": id,
+                "variant_id": variant_id,
+                "product_name": product_name,
+                "size": size,
+                "delta": delta,
+                "reason": reason,
+                "actor": actor.unwrap_or_else(|| "admin".to_string()),
+                "previous_stock": previous_stock,
+                "new_stock": new_stock,
+                "created_at": created_at.replace(' ', "T") + "Z",
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "rows": out_rows, "adjustments": adjustments })))
+}
+
+#[derive(Deserialize)]
+pub struct AdjustInventoryInput {
+    pub variant_id: String,
+    pub delta: i32,
+    pub reason: String,
+}
+
+pub async fn adjust_inventory(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(body): Json<AdjustInventoryInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let reason = body.reason.trim().to_string();
+    if body.delta == 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_DELTA", "message": "Quantity change must be non-zero." } })),
+        ));
+    }
+    if reason.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "REASON_REQUIRED", "message": "Reason is required for stock adjustments." } })),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    let row: Option<(i32, String, String, String)> = sqlx::query_as(
+        "SELECT v.stock, p.name, v.size, p.slug \
+         FROM product_variants v \
+         JOIN products p ON p.id = v.product_id \
+         WHERE v.id = ? LIMIT 1 FOR UPDATE",
+    )
+    .bind(&body.variant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    let Some((prev_stock, product_name, size, p_slug)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Variant not found." } })),
+        ));
+    };
+
+    let new_stock = (prev_stock + body.delta).max(0);
+    let actual_delta = new_stock - prev_stock;
+
+    sqlx::query("UPDATE product_variants SET stock = ? WHERE id = ?")
+        .bind(new_stock)
+        .bind(&body.variant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+    let adj_id = format!("adj-{}", &Uuid::new_v4().to_string()[..8]);
+    let actor = claims.sub.clone();
+    sqlx::query(
+        "INSERT INTO inventory_adjustments (id, variant_id, delta, reason, actor, previous_stock, new_stock) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&adj_id)
+    .bind(&body.variant_id)
+    .bind(actual_delta)
+    .bind(&reason)
+    .bind(&actor)
+    .bind(prev_stock)
+    .bind(new_stock)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+
+    tx.commit().await.map_err(db_err)?;
+
+    state.invalidate_bootstrap_cache().await;
+    spawn_next_revalidate(
+        &state,
+        vec!["/".into(), "/products".into(), "/order".into(), format!("/products/{p_slug}")],
+        vec!["bootstrap".into(), "products".into(), format!("product-{p_slug}")],
+    );
+    write_audit(
+        pool,
+        &claims,
+        "inventory.adjust",
+        &format!("product_variants/{}", body.variant_id),
+        json!({ "previous_stock": prev_stock, "new_stock": new_stock, "delta": actual_delta, "reason": reason }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": adj_id,
+        "variant_id": body.variant_id,
+        "product_name": product_name,
+        "size": size,
+        "delta": actual_delta,
+        "reason": reason,
+        "actor": actor,
+        "previous_stock": prev_stock,
+        "new_stock": new_stock,
+        "created_at": chrono::Utc::now().to_rfc3339(),
+    })))
 }
 
 pub async fn get_courier_status(

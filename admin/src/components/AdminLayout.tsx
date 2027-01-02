@@ -159,7 +159,17 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   });
 
   const pendingCount = counts?.pending ?? 0;
-  const lowStockCount = (inventory?.rows ?? []).filter((r) => r.stock <= 20).length;
+  const lowThreshold = (() => {
+    try {
+      const saved = Number(localStorage.getItem('kf_low_stock_threshold_v1'));
+      return saved > 0 ? saved : 50;
+    } catch {
+      return 50;
+    }
+  })();
+  const lowStockCount = (inventory?.rows ?? []).filter(
+    (r) => r.status === 'Active' && r.stock <= lowThreshold
+  ).length;
   const totalAlerts = pendingCount + lowStockCount;
 
   // Cmd+K / Ctrl+K opens global command palette

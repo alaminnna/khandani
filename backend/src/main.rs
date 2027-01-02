@@ -162,6 +162,7 @@ async fn main() {
         .route("/admin/orders/{id}/refund", post(routes::admin::refund_order))
         .route("/admin/orders/{id}/notes", post(routes::admin::add_order_note))
         .route("/admin/inventory", get(routes::admin::get_inventory))
+        .route("/admin/inventory/adjust", post(routes::admin::adjust_inventory))
         .route("/admin/customers", get(routes::admin::get_customers))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
         .route("/admin/reports/summary", get(routes::admin::get_reports_summary))

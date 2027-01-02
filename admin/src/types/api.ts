@@ -364,6 +364,9 @@ export interface Category {
   sort: number;
   show_on_website: boolean;
   product_count?: number;
+  active_count?: number;
+  archived_count?: number;
+  total_count?: number;
   seo_title?: string;
   seo_description?: string;
 }

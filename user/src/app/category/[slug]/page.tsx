@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getCategoryPageData } from '@/lib/api-server';
+import { assetUrl } from '@/lib/utils';
 import { ProductCard } from '@/components/ProductCard';
 import { JsonLd } from '@/components/JsonLd';
 
@@ -78,9 +79,21 @@ export default async function CategoryPage({
         <Link prefetch={false} href="/" className="hover:text-foreground">হোম</Link> /{' '}
         <span className="text-foreground font-semibold">{cat.name_bn}</span>
       </nav>
-      <h1 className="font-bn text-3xl font-bold">
-        {cat.name_bn} <span className="font-display text-xl text-muted-foreground">({cat.name})</span>
-      </h1>
+      <div className="flex items-center gap-4">
+        {cat.image ? (
+          <img
+            src={assetUrl(cat.image)}
+            alt={cat.name}
+            width={64}
+            height={64}
+            className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-border object-cover bg-muted"
+          />
+        ) : null}
+        <h1 className="font-bn text-3xl font-bold">
+          {cat.name_bn}{' '}
+          <span className="font-display text-xl text-muted-foreground">({cat.name})</span>
+        </h1>
+      </div>
 
       {products.length > 0 ? (
         <div className="mt-7 grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">

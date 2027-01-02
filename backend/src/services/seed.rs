@@ -75,6 +75,9 @@ pub async fn migrate_media_urls_to_cdn(pool: &MySqlPool) {
 pub async fn run_seed_if_connected(pool: &MySqlPool) {
     ensure_admin_user(pool).await;
     migrate_media_urls_to_cdn(pool).await;
+    // Ensure inventory_adjustments tracks before/after stock snapshots
+    let _ = sqlx::query("ALTER TABLE inventory_adjustments ADD COLUMN previous_stock INT NULL").execute(pool).await;
+    let _ = sqlx::query("ALTER TABLE inventory_adjustments ADD COLUMN new_stock INT NULL").execute(pool).await;
     let cat_count: Result<(i64,), _> = sqlx::query_as("SELECT COUNT(*) FROM categories")
         .fetch_one(pool)
         .await;
