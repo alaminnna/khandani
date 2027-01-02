@@ -264,7 +264,7 @@ export default function WhatsAppPage() {
       )}
 
       {/* Desktop single-row non-wrapping tabs */}
-      <div className="hidden lg:flex items-center gap-1.5 overflow-x-auto border-b border-border pb-2">
+      <div className="hidden lg:flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2">
         {tabs.map((t) => {
           const Icon = t.icon;
           return (
@@ -296,20 +296,25 @@ export default function WhatsAppPage() {
         })}
       </div>
 
-      {tab === 'inbox' && (
-        <WhatsAppInbox isEn={isEn} onMobileThreadChange={setMobileThreadOpen} />
+      {tab === 'inbox' ? (
+        <div className="flex flex-1 min-h-0 flex-col">
+          <WhatsAppInbox isEn={isEn} onMobileThreadChange={setMobileThreadOpen} />
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-y-auto pb-4 space-y-3">
+          {tab === 'connection' && (
+            <ConnectionTab
+              isEn={isEn}
+              isOwner={isOwner}
+              onRefresh={() => qc.invalidateQueries({ queryKey: ['wa-summary'] })}
+            />
+          )}
+          {tab === 'templates' && <TemplatesTab isEn={isEn} />}
+          {tab === 'rules' && <RulesTab isEn={isEn} />}
+          {tab === 'queue' && <QueueTab isEn={isEn} />}
+          {tab === 'health' && <HealthTab isEn={isEn} />}
+        </div>
       )}
-      {tab === 'connection' && (
-        <ConnectionTab
-          isEn={isEn}
-          isOwner={isOwner}
-          onRefresh={() => qc.invalidateQueries({ queryKey: ['wa-summary'] })}
-        />
-      )}
-      {tab === 'templates' && <TemplatesTab isEn={isEn} />}
-      {tab === 'rules' && <RulesTab isEn={isEn} />}
-      {tab === 'queue' && <QueueTab isEn={isEn} />}
-      {tab === 'health' && <HealthTab isEn={isEn} />}
     </div>
   );
 }

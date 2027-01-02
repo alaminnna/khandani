@@ -121,6 +121,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { lang, setLang } = useLangStore();
   const isEn = lang === 'en';
   const isOwner = user?.role === 'owner';
+  const isWhatsAppRoute = location.pathname === '/whatsapp';
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -339,7 +340,12 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div
+      className={cn(
+        'flex bg-background text-foreground',
+        isWhatsAppRoute ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+      )}
+    >
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={cn(
@@ -351,9 +357,14 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 flex-col',
+          isWhatsAppRoute && 'h-full min-h-0 overflow-hidden'
+        )}
+      >
         {/* Sticky Topbar */}
-        <header className="no-print sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-5">
+        <header className="no-print sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-5">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {/* Desktop rail toggle */}
             <button
@@ -469,7 +480,15 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-7 animate-adm-in" key={location.pathname}>
+        <main
+          className={cn(
+            'flex-1 animate-adm-in',
+            isWhatsAppRoute
+              ? 'flex min-h-0 flex-col overflow-hidden p-2 sm:p-3 lg:p-4 pb-[calc(58px+env(safe-area-inset-bottom,0px)+8px)] lg:pb-4'
+              : 'p-4 sm:p-6 lg:p-7'
+          )}
+          key={location.pathname}
+        >
           {children}
         </main>
       </div>

@@ -341,11 +341,28 @@ export function WhatsAppInbox({
     enabled: Boolean(active?.customer_id),
   });
 
+  const scrollCanvasToBottom = (behavior: ScrollBehavior = 'auto') => {
+    const el = canvasRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  };
+
   useEffect(() => {
-    if (messages.length > 0) {
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-  }, [messages.length, active?.id]);
+    if (messages.length === 0) return;
+    const raf = requestAnimationFrame(() => {
+      scrollCanvasToBottom('auto');
+      setShowJumpPill(false);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [active?.id]);
+
+  useEffect(() => {
+    if (messages.length === 0 || showJumpPill) return;
+    const raf = requestAnimationFrame(() => {
+      scrollCanvasToBottom('smooth');
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [messages.length]);
 
   const sendMut = useMutation({
     mutationFn: () =>
@@ -447,25 +464,21 @@ export function WhatsAppInbox({
   return (
     <Card
       className={cn(
-        'overflow-hidden border-[#ded6c5] dark:border-[#24342c] shadow-sm transition-all',
-        mobileView === 'thread' &&
-          'fixed inset-0 z-40 rounded-none border-0 h-[100dvh] lg:static lg:z-auto lg:rounded-2xl lg:border lg:h-[calc(100dvh-10rem)]'
+        'flex flex-1 min-h-0 flex-col overflow-hidden border-[#ded6c5] dark:border-[#24342c] shadow-sm',
+        mobileView === 'thread'
+          ? 'fixed inset-0 z-[60] h-[100dvh] rounded-none border-0 lg:static lg:z-auto lg:h-full lg:rounded-2xl lg:border'
+          : 'h-full'
       )}
     >
-      <div
-        className={cn(
-          'grid grid-cols-1 lg:grid-cols-[310px_1fr] xl:grid-cols-[310px_1fr_300px]',
-          mobileView === 'thread' ? 'h-full' : 'h-[calc(100dvh-11rem)] min-h-[480px] lg:h-[calc(100dvh-10rem)]'
-        )}
-      >
+      <div className="grid h-full min-h-0 flex-1 grid-cols-1 lg:grid-cols-[310px_1fr] xl:grid-cols-[310px_1fr_300px]">
         {/* ================= LEFT PANE: CHAT LIST ================= */}
         <aside
           className={cn(
-            'flex flex-col border-b lg:border-b-0 lg:border-r border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19]',
+            'flex min-h-0 flex-col overflow-hidden border-b lg:border-b-0 lg:border-r border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19]',
             mobileView === 'thread' && 'hidden lg:flex'
           )}
         >
-          <div className="p-3 space-y-2.5 border-b border-[#e4ddce] dark:border-[#24342c]">
+          <div className="shrink-0 p-3 space-y-2.5 border-b border-[#e4ddce] dark:border-[#24342c]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -511,7 +524,7 @@ export function WhatsAppInbox({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[#ece5d7] dark:divide-[#1f2e27]">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-[#ece5d7] dark:divide-[#1f2e27]">
             {convsLoading ? (
               <div className="p-3 space-y-2.5">
                 {[1, 2, 3, 4].map((i) => (
@@ -639,7 +652,7 @@ export function WhatsAppInbox({
             }
           }}
           className={cn(
-            'flex flex-col min-w-0 bg-[#f6f1e7] dark:bg-[#0f1814]',
+            'flex flex-col min-w-0 min-h-0 overflow-hidden bg-[#f6f1e7] dark:bg-[#0f1814]',
             mobileView === 'list' && 'hidden lg:flex'
           )}
         >
@@ -660,7 +673,7 @@ export function WhatsAppInbox({
           ) : (
             <>
               {/* Thread Header */}
-              <div className="flex items-center justify-between gap-2 border-b border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] px-3 sm:px-4 py-2.5">
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] px-3 sm:px-4 py-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
@@ -708,7 +721,7 @@ export function WhatsAppInbox({
               </div>
 
               {active.bot_paused && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
                     <span className="font-semibold text-amber-900 dark:text-amber-200 truncate">
@@ -889,7 +902,7 @@ export function WhatsAppInbox({
                 {showJumpPill && (
                   <button
                     type="button"
-                    onClick={() => scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+                    onClick={() => scrollCanvasToBottom('smooth')}
                     aria-label={isEn ? 'Jump to latest' : 'সর্বশেষ মেসেজে যান'}
                     className="absolute bottom-3 right-4 z-10 inline-flex items-center gap-1 rounded-full bg-[#0d4a36] px-3 py-1.5 text-[11px] font-bold text-[#faf7f0] shadow-lg hover:bg-[#093829] active:scale-95 transition-transform"
                   >
@@ -900,7 +913,7 @@ export function WhatsAppInbox({
               </div>
 
               {/* Sticky Composer */}
-              <div className="border-t border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
+              <div className="shrink-0 border-t border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
                 {/* Quick replies */}
                 <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
                   {QUICK_REPLIES.map((qr) => (
@@ -1206,7 +1219,7 @@ export function WhatsAppInbox({
         {/* ================= RIGHT PANE: CUSTOMER & ORDER PANEL ================= */}
         <aside
           className={cn(
-            'flex-col border-l border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] overflow-y-auto',
+            'flex-col min-h-0 border-l border-[#e4ddce] dark:border-[#24342c] bg-[#fbf8f2] dark:bg-[#131e19] overflow-y-auto overscroll-contain',
             infoOpen ? 'flex border-t lg:border-t-0' : 'hidden xl:flex'
           )}
         >
