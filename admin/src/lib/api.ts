@@ -622,6 +622,8 @@ export const adminApi = {
         opted_out: boolean;
         last_message_preview: string;
         last_message_at: string | null;
+        bot_paused?: boolean;
+        handoff_reason?: string | null;
       }>
     >(`/admin/whatsapp/conversations${qs ? `?${qs}` : ''}`);
   },
@@ -646,6 +648,11 @@ export const adminApi = {
     >(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/messages`),
   markWaRead: (convId: string) =>
     request<{ ok: boolean }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/read`, { method: 'POST' }),
+  resolveWaConversation: (convId: string) =>
+    request<{ ok: boolean; bot_paused: boolean }>(
+      `/admin/whatsapp/conversations/${encodeURIComponent(convId)}/resolve`,
+      { method: 'POST' }
+    ),
   assignWaChat: (convId: string, staff: string) =>
     request<{ ok: boolean }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/assign`, {
       method: 'POST',

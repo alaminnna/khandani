@@ -834,20 +834,114 @@ async fn handle_wa_event(
                 .ok()
                 .flatten();
 
+                // Respect per-conversation bot pause so admin handoffs never get interrupted
+                let conv_paused: bool = sqlx::query_as::<_, (bool,)>(
+                    "SELECT bot_paused FROM wa_conversations WHERE id = ? LIMIT 1",
+                )
+                .bind(&conv_id)
+                .fetch_optional(&pool)
+                .await
+                .ok()
+                .flatten()
+                .map(|(p,)| p)
+                .unwrap_or(false);
+
+                if conv_paused {
+                    continue;
+                }
+
                 if let Some((true, ws, we, away_bn)) = settings {
                     let lower = text.to_lowercase();
-                    let order_reply = if lower.contains("kf-") || lower.contains("status") || lower.contains("অর্ডার") {
-                        latest_order.as_ref().map(|(_, num, name, st, total)| {
-                            format!("প্রিয় {name}, আপনার সর্বশেষ অর্ডার #{num}-এর বর্তমান অবস্থা: {st}। মোট: ৳{total}।")
-                        })
+                    let handoff_reason = crate::services::whatsapp::classify_handoff_reason(text);
+                    let reply_text: Option<String>;
+                    let mut should_pause_for_human = false;
+                    let mut pause_tag: Option<&str> = None;
+
+                    if let Some(reason) = handoff_reason {
+                        should_pause_for_human = true;
+                        pause_tag = Some(reason);
+                        reply_text = Some(
+                            "আপনার বার্তাটি আমাদের অ্যাডমিন টিমের কাছে পৌঁছে দেওয়া হয়েছে। খুব শীঘ্রই একজন প্রতিনিধি আপনাকে এখানেই উত্তর দেবেন। ধৈর্য ধরার জন্য ধন্যবাদ!".to_string(),
+                        );
+                    } else if let Some(req_order_num) = crate::services::whatsapp::extract_order_number(text) {
+                        let found: Option<(String, String, String, String, i32, i32)> = sqlx::query_as(
+                            "SELECT order_number, customer_name, phone, status, total, delivery_charge FROM orders WHERE UPPER(order_number) = ? LIMIT 1",
+                        )
+                        .bind(&req_order_num)
+                        .fetch_optional(&pool)
+                        .await
+                        .ok()
+                        .flatten();
+                        reply_text = match found {
+                            Some((num, name, ophone, st, total, del)) => {
+                                let onorm = normalize_wa_phone(&ophone);
+                                let otail = if onorm.len() >= 10 { &onorm[onorm.len() - 10..] } else { &onorm };
+                                let stail = if from_norm.len() >= 10 { &from_norm[from_norm.len() - 10..] } else { &from_norm };
+                                if !otail.is_empty() && otail == stail {
+                                    Some(format!(
+                                        "প্রিয় {name}, আপনার অর্ডার #{num}-এর অবস্থা: {st}।\n• মোট: ৳{total} (ডেলিভারি ৳{del})\n\nঅন্য কোনো সহায়তায় লিখুন: admin"
+                                    ))
+                                } else {
+                                    Some(
+                                        "গোপনীয়তার স্বার্থে অন্য নম্বরের অর্ডার তথ্য দেখানো যায় না। অনুগ্রহ করে অর্ডারের সাথে যুক্ত মোবাইল নম্বর থেকে মেসেজ করুন অথবা অ্যাডমিনের সাথে কথা বলতে লিখুন: admin".to_string(),
+                                    )
+                                }
+                            }
+                            None => Some(format!(
+                                "দুঃখিত, #{req_order_num} নম্বরটি খুঁজে পাওয়া যায়নি। অনুগ্রহ করে সঠিক অর্ডার নম্বর দিন অথবা লিখুন: admin"
+                            )),
+                        };
+                    } else if let Some(req_phone) = crate::services::whatsapp::extract_bd_phone(text) {
+                        let rtail = if req_phone.len() >= 10 { &req_phone[req_phone.len() - 10..] } else { &req_phone };
+                        let stail = if from_norm.len() >= 10 { &from_norm[from_norm.len() - 10..] } else { &from_norm };
+                        if rtail == stail {
+                            reply_text = match &latest_order {
+                                Some((_, num, name, st, total)) => Some(format!(
+                                    "প্রিয় {name}, আপনার সর্বশেষ অর্ডার #{num}-এর অবস্থা: {st}। মোট: ৳{total}।\n\nসহায়তার জন্য লিখুন: admin"
+                                )),
+                                None => Some("এই নম্বরে এখনো কোনো অর্ডার পাওয়া যায়নি। অর্ডার করতে ভিজিট করুন: https://khandanifood.bd/products".to_string()),
+                            };
+                        } else {
+                            reply_text = Some(
+                                "গোপনীয়তার স্বার্থে অন্য মোবাইল নম্বরের অর্ডার তথ্য দেখানো যায় না। অনুগ্রহ করে অর্ডারের নম্বর থেকে মেসেজ করুন অথবা লিখুন: admin".to_string(),
+                            );
+                        }
                     } else {
-                        None
-                    };
-                    let reply_text = if !is_within_working_hours(&ws, &we) && away_bn.is_some() && order_reply.is_none() {
-                        away_bn
-                    } else {
-                        match_auto_reply(text, order_reply)
-                    };
+                        let order_reply = if lower.contains("status")
+                            || lower.contains("অর্ডার")
+                            || lower.contains("order koi")
+                            || lower.contains("স্ট্যাটাস")
+                        {
+                            latest_order.as_ref().map(|(_, num, name, st, total)| {
+                                format!("প্রিয় {name}, আপনার সর্বশেষ অর্ডার #{num}-এর বর্তমান অবস্থা: {st}। মোট: ৳{total}।\n\nপ্রতিনিধির সাথে কথা বলতে লিখুন: admin")
+                            })
+                        } else {
+                            None
+                        };
+                        if !is_within_working_hours(&ws, &we) && away_bn.is_some() && order_reply.is_none() {
+                            reply_text = away_bn;
+                        } else if let Some(matched) = match_auto_reply(text, order_reply) {
+                            reply_text = Some(matched);
+                        } else {
+                            // Low confidence / beyond bot understanding -> hand off cleanly without looping
+                            should_pause_for_human = true;
+                            pause_tag = Some("low_confidence");
+                            reply_text = Some(
+                                "ধন্যবাদ আপনার মেসেজের জন্য! আমাদের টিমকে জানানো হয়েছে — খুব শীঘ্রই একজন প্রতিনিধি আপনাকে এখানেই উত্তর দেবেন।\n(দ্রুত অর্ডার স্ট্যাটাস জানতে লিখুন: status)".to_string(),
+                            );
+                        }
+                    }
+
+                    if should_pause_for_human {
+                        let _ = sqlx::query(
+                            "UPDATE wa_conversations SET bot_paused = TRUE, handoff_reason = ?, assigned_staff = COALESCE(assigned_staff, 'owner') WHERE id = ?",
+                        )
+                        .bind(pause_tag)
+                        .bind(&conv_id)
+                        .execute(&pool)
+                        .await;
+                    }
+
                     if let Some(rt) = reply_text {
                         let chat = msg.info.source.chat.clone();
                         let send_res = client.send(SendRequest::new(&chat, wa::Message::text(&rt))).await;

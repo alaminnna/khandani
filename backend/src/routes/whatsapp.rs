@@ -428,7 +428,8 @@ pub async fn list_conversations(
 
     let mut qb = sqlx::QueryBuilder::new(
         "SELECT id, phone, customer_id, customer_name, latest_order_id, latest_order_number, \
-         assigned_staff, unread_count, opted_out, last_message_preview, CAST(last_message_at AS CHAR) \
+         assigned_staff, unread_count, opted_out, last_message_preview, CAST(last_message_at AS CHAR), \
+         COALESCE(bot_paused, FALSE), handoff_reason \
          FROM wa_conversations WHERE 1=1",
     );
     if let Some(f) = q.filter.as_deref() {
@@ -436,6 +437,7 @@ pub async fn list_conversations(
             "unread" => { qb.push(" AND unread_count > 0"); }
             "ordered" => { qb.push(" AND latest_order_id IS NOT NULL"); }
             "opted_out" => { qb.push(" AND opted_out = TRUE"); }
+            "handoff" => { qb.push(" AND bot_paused = TRUE"); }
             _ => {}
         }
     }
@@ -449,14 +451,14 @@ pub async fn list_conversations(
             .push_bind(pat)
             .push(")");
     }
-    qb.push(" ORDER BY COALESCE(last_message_at, created_at) DESC LIMIT 100");
+    qb.push(" ORDER BY COALESCE(bot_paused, FALSE) DESC, COALESCE(last_message_at, created_at) DESC LIMIT 100");
 
-    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i32, bool, Option<String>, Option<String>)> =
+    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i32, bool, Option<String>, Option<String>, bool, Option<String>)> =
         qb.build_query_as().fetch_all(pool).await.map_err(db_err)?;
 
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, phone, customer_id, customer_name, latest_order_id, latest_order_number, assigned_staff, unread_count, opted_out, preview, last_at)| {
+        .map(|(id, phone, customer_id, customer_name, latest_order_id, latest_order_number, assigned_staff, unread_count, opted_out, preview, last_at, bot_paused, handoff_reason)| {
             json!({
                 "id": id,
                 "phone": phone,
@@ -469,6 +471,8 @@ pub async fn list_conversations(
                 "opted_out": opted_out,
                 "last_message_preview": preview.unwrap_or_default(),
                 "last_message_at": last_at.map(|v| v.replace(' ', "T") + "Z"),
+                "bot_paused": bot_paused,
+                "handoff_reason": handoff_reason,
             })
         })
         .collect();
@@ -531,6 +535,31 @@ pub async fn mark_conversation_read(
         .await
         .map_err(db_err)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn resolve_conversation(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_admin(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    sqlx::query(
+        "UPDATE wa_conversations SET bot_paused = FALSE, handoff_reason = NULL, unread_count = 0 WHERE id = ?",
+    )
+    .bind(&id)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    write_wa_audit(
+        pool,
+        &claims,
+        "wa_resolve_handoff",
+        &format!("whatsapp/conversations/{id}"),
+        json!({}),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "bot_paused": false })))
 }
 
 #[derive(Deserialize)]

@@ -197,6 +197,7 @@ async fn main() {
         .route("/admin/whatsapp/conversations", get(routes::whatsapp::list_conversations))
         .route("/admin/whatsapp/conversations/{id}/messages", get(routes::whatsapp::get_conversation_messages))
         .route("/admin/whatsapp/conversations/{id}/read", post(routes::whatsapp::mark_conversation_read))
+        .route("/admin/whatsapp/conversations/{id}/resolve", post(routes::whatsapp::resolve_conversation))
         .route("/admin/whatsapp/conversations/{id}/assign", post(routes::whatsapp::assign_conversation))
         .route("/admin/whatsapp/send", post(routes::whatsapp::send_message))
         .route("/admin/whatsapp/templates", get(routes::whatsapp::list_templates))

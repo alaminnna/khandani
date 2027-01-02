@@ -6,7 +6,9 @@ import {
   ArrowLeft,
   Bot,
   CheckCheck,
+  CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   FileText,
   Image as ImageIcon,
@@ -22,8 +24,10 @@ import {
   Send,
   Smile,
   Sparkles,
+  Upload,
   User,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
@@ -43,6 +47,8 @@ interface Conv {
   opted_out: boolean;
   last_message_preview: string;
   last_message_at: string | null;
+  bot_paused?: boolean;
+  handoff_reason?: string | null;
 }
 
 interface WaMsg {
@@ -170,7 +176,73 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
   const [showTemplates, setShowTemplates] = useState(false);
   const [tplLang, setTplLang] = useState<'bn' | 'en'>(isEn ? 'en' : 'bn');
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!lightboxUrl) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxUrl(null);
+        setLightboxZoom(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxUrl]);
+
+  const uploadImageFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      toast.error(isEn ? 'Please select an image file' : 'অনুগ্রহ করে একটি ছবির ফাইল বাছাই করুন');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error(isEn ? 'Image must be under 10 MB' : 'ছবি ১০ MB-এর মধ্যে হতে হবে');
+      return;
+    }
+    setUploading(true);
+    try {
+      const b64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          resolve(res.includes(',') ? res.split(',')[1] : res);
+        };
+        reader.onerror = () => reject(new Error('Read failed'));
+        reader.readAsDataURL(file);
+      });
+      const uploaded = await adminApi.uploadMedia({
+        filename: file.name || `wa-image-${Date.now()}.png`,
+        content_base64: b64,
+        size_bytes: file.size,
+        mime_type: file.type || 'image/png',
+        alt: file.name || 'WhatsApp image',
+      });
+      setMsgType('image');
+      setMediaUrl(uploaded.url);
+      setShowAttach(true);
+      toast.success(isEn ? 'Image ready to send' : 'ছবি পাঠানোর জন্য প্রস্তুত');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : isEn ? 'Image upload failed' : 'ছবি আপলোড হয়নি');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const resolveMut = useMutation({
+    mutationFn: (convId: string) => adminApi.resolveWaConversation(convId),
+    onSuccess: () => {
+      toast.success(
+        isEn ? 'Resolved — bot resumed for this chat' : 'সমাধান হয়েছে — বট পুনরায় চালু'
+      );
+      qc.invalidateQueries({ queryKey: ['wa-convs'] });
+      qc.invalidateQueries({ queryKey: ['wa-summary'] });
+    },
+  });
 
   const { data: convs = [], isLoading: convsLoading } = useQuery({
     queryKey: ['wa-convs', search, filter],
@@ -351,6 +423,7 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
               {[
                 { k: 'all', l: isEn ? 'All' : 'সব' },
                 { k: 'unread', l: isEn ? 'Unread' : 'অপঠিত' },
+                { k: 'handoff', l: isEn ? 'Needs Admin' : 'অ্যাডমিন দরকার' },
                 { k: 'ordered', l: isEn ? 'Orders' : 'অর্ডার' },
                 { k: 'opted_out', l: isEn ? 'Opted Out' : 'অপ্ট-আউট' },
               ].map((f) => (
@@ -545,6 +618,29 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                 </div>
               </div>
 
+              {active.bot_paused && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span className="font-semibold text-amber-900 dark:text-amber-200 truncate">
+                      {isEn
+                        ? `Bot paused — Needs admin reply${active.handoff_reason ? ` (${active.handoff_reason.replace(/_/g, ' ')})` : ''}`
+                        : `বট স্থগিত — অ্যাডমিনের উত্তর দরকার${active.handoff_reason ? ` (${active.handoff_reason.replace(/_/g, ' ')})` : ''}`}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px] bg-white dark:bg-[#192620]"
+                    disabled={resolveMut.isPending}
+                    onClick={() => resolveMut.mutate(active.id)}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    {isEn ? 'Resolve & Resume Bot' : 'সমাধান ও বট চালু'}
+                  </Button>
+                </div>
+              )}
+
               {/* Message Canvas */}
               <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5">
                 {msgsLoading ? (
@@ -609,9 +705,23 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
 
                           {/* Rich media rendering without exposing raw URLs */}
                           {m.msg_type === 'image' && m.media_url && (
-                            <a href={m.media_url} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg">
-                              <img src={m.media_url} alt="attachment" className="max-h-52 w-full object-cover" />
-                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLightboxUrl(m.media_url);
+                                setLightboxZoom(false);
+                              }}
+                              className="group relative block overflow-hidden rounded-lg cursor-zoom-in"
+                            >
+                              <img
+                                src={m.media_url}
+                                alt={isEn ? 'Image attachment' : 'ছবি সংযুক্তি'}
+                                className="max-h-56 w-full object-cover transition-transform group-hover:scale-[1.02]"
+                              />
+                              <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/60 p-1 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                <ZoomIn className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
                           )}
                           {m.msg_type === 'document' && m.media_url && (
                             <a
@@ -748,10 +858,90 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                   </div>
                 )}
 
+                {/* Hidden file input for direct image/camera upload */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadImageFile(f);
+                    e.target.value = '';
+                  }}
+                />
+
+                {/* Inline image preview before send */}
+                {msgType === 'image' && mediaUrl && (
+                  <div className="flex items-center gap-3 rounded-xl border border-emerald-500/30 bg-white dark:bg-[#1a2721] p-2">
+                    <img
+                      src={mediaUrl}
+                      alt={isEn ? 'Preview' : 'প্রিভিউ'}
+                      className="h-14 w-14 rounded-lg object-cover border border-border shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 text-[11px]">
+                      <p className="font-bold text-foreground">
+                        {isEn ? 'Photo ready to send' : 'ছবি পাঠানোর জন্য প্রস্তুত'}
+                      </p>
+                      <p className="text-muted-foreground truncate">
+                        {isEn ? 'Add a caption below and press Send.' : 'নিচে ক্যাপশন লিখে পাঠান বাটনে ক্লিক করুন।'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMediaUrl('');
+                        setMsgType('text');
+                      }}
+                      className="rounded-lg p-1.5 hover:bg-muted text-muted-foreground"
+                      title={isEn ? 'Remove image' : 'ছবি সরান'}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Expandable Attachment Input */}
                 {showAttach && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#e4ddce] dark:border-[#2b3d34] bg-white dark:bg-[#1a2721] p-2">
-                    <div className="inline-flex gap-1">
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f) void uploadImageFile(f);
+                    }}
+                    className={cn(
+                      'flex flex-wrap items-center gap-2 rounded-xl border p-2 transition-colors',
+                      isDragging
+                        ? 'border-[#0d4a36] bg-[#0d4a36]/10 border-dashed'
+                        : 'border-[#e4ddce] dark:border-[#2b3d34] bg-white dark:bg-[#1a2721]'
+                    )}
+                  >
+                    <div className="inline-flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-md bg-[#0d4a36] text-[#faf7f0] px-2.5 py-1 text-[11px] font-semibold hover:bg-[#093829] disabled:opacity-60"
+                      >
+                        {uploading ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Upload className="h-3 w-3" />
+                        )}
+                        {uploading
+                          ? isEn
+                            ? 'Uploading…'
+                            : 'আপলোড হচ্ছে…'
+                          : isEn
+                          ? 'Upload Photo'
+                          : 'ছবি আপলোড'}
+                      </button>
                       {(
                         [
                           { k: 'image', icon: ImageIcon, l: isEn ? 'Photo' : 'ছবি' },
@@ -767,7 +957,7 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                             onClick={() => setMsgType(opt.k)}
                             className={cn(
                               'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold',
-                              msgType === opt.k ? 'bg-[#0d4a36] text-white' : 'hover:bg-muted'
+                              msgType === opt.k ? 'bg-[#0d4a36]/15 text-[#0d4a36] dark:text-emerald-300' : 'hover:bg-muted'
                             )}
                           >
                             <Ico className="h-3 w-3" /> {opt.l}
@@ -775,19 +965,19 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                         );
                       })}
                     </div>
-                    {msgType !== 'text' && (
+                    {msgType === 'location' && (
                       <Input
                         value={mediaUrl}
                         onChange={(e) => setMediaUrl(e.target.value)}
-                        placeholder={
-                          msgType === 'location'
-                            ? isEn
-                              ? 'Address or map link'
-                              : 'ঠিকানা বা ম্যাপ লিংক'
-                            : isEn
-                            ? 'Paste HTTPS link...'
-                            : 'HTTPS লিংক দিন...'
-                        }
+                        placeholder={isEn ? 'Address or map link' : 'ঠিকানা বা ম্যাপ লিংক'}
+                        className="flex-1 min-w-[160px] h-8 text-xs"
+                      />
+                    )}
+                    {msgType === 'document' && (
+                      <Input
+                        value={mediaUrl}
+                        onChange={(e) => setMediaUrl(e.target.value)}
+                        placeholder={isEn ? 'Document link (HTTPS)...' : 'ডকুমেন্ট লিংক (HTTPS)...'}
                         className="flex-1 min-w-[160px] h-8 text-xs"
                       />
                     )}
@@ -799,7 +989,7 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                   className="flex items-end gap-1.5"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!draft.trim()) return;
+                    if (!draft.trim() && !mediaUrl) return;
                     sendMut.mutate();
                   }}
                 >
@@ -835,7 +1025,7 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                       setShowTemplates(false);
                     }}
                     className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl border border-[#dfd7c8] dark:border-[#2b3d34] bg-white dark:bg-[#1b2822] hover:bg-muted"
-                    title={isEn ? 'Attach' : 'সংযুক্তি'}
+                    title={isEn ? 'Attach Photo / File / Location' : 'ছবি / ফাইল / লোকেশন'}
                   >
                     <Paperclip className="h-4 w-4 text-muted-foreground" />
                   </button>
@@ -844,20 +1034,42 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                     rows={1}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.items;
+                      if (!items) return;
+                      for (const item of Array.from(items)) {
+                        if (item.type.startsWith('image/')) {
+                          const file = item.getAsFile();
+                          if (file) {
+                            e.preventDefault();
+                            void uploadImageFile(file);
+                          }
+                          break;
+                        }
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
-                        if (draft.trim()) sendMut.mutate();
+                        if (draft.trim() || mediaUrl) sendMut.mutate();
                       }
                     }}
-                    placeholder={isEn ? 'Write a message…' : 'মেসেজ লিখুন…'}
+                    placeholder={
+                      msgType === 'image' && mediaUrl
+                        ? isEn
+                          ? 'Add a caption (optional)…'
+                          : 'ছবির ক্যাপশন লিখুন (ঐচ্ছিক)…'
+                        : isEn
+                        ? 'Write a message or paste an image…'
+                        : 'মেসেজ লিখুন বা ছবি পেস্ট করুন…'
+                    }
                     className="flex-1 min-h-[38px] max-h-28 resize-none rounded-xl border border-[#dfd7c8] dark:border-[#2b3d34] bg-white dark:bg-[#1b2822] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#0d4a36]/40"
                   />
 
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={sendMut.isPending || !draft.trim()}
+                    disabled={sendMut.isPending || uploading || (!draft.trim() && !mediaUrl)}
                     className="h-9 shrink-0 rounded-xl bg-[#0d4a36] hover:bg-[#093829] text-[#faf7f0]"
                   >
                     {sendMut.isPending ? (
@@ -1010,6 +1222,64 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
           )}
         </aside>
       </div>
+
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => {
+            setLightboxUrl(null);
+            setLightboxZoom(false);
+          }}
+        >
+          <div
+            className="relative max-h-[90vh] max-w-[92vw] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 self-end">
+              <button
+                type="button"
+                onClick={() => setLightboxZoom((z) => !z)}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25"
+              >
+                <ZoomIn className="h-4 w-4" />
+                {lightboxZoom ? (isEn ? 'Fit' : 'ফিট') : isEn ? 'Zoom' : 'জুম'}
+              </button>
+              <a
+                href={lightboxUrl}
+                download
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25"
+              >
+                <Download className="h-4 w-4" />
+                {isEn ? 'Download' : 'ডাউনলোড'}
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setLightboxUrl(null);
+                  setLightboxZoom(false);
+                }}
+                aria-label="Close viewer"
+                className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-auto max-h-[82vh] max-w-[90vw] rounded-xl">
+              <img
+                src={lightboxUrl}
+                alt={isEn ? 'Full preview' : 'পূর্ণ ছবি'}
+                onClick={() => setLightboxZoom((z) => !z)}
+                className={cn(
+                  'rounded-xl transition-transform cursor-zoom-in',
+                  lightboxZoom ? 'scale-150 origin-center cursor-zoom-out' : 'max-h-[80vh] w-auto object-contain'
+                )}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

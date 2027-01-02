@@ -459,6 +459,79 @@ pub fn is_within_working_hours(start_hhmm: &str, end_hhmm: &str) -> bool {
     }
 }
 
+/// Extract an order number like `KF-2026-1A2B3C` from customer text.
+pub fn extract_order_number(text: &str) -> Option<String> {
+    let upper = text.to_uppercase();
+    for raw_tok in upper.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+        let tok = raw_tok.trim_matches('-');
+        if tok.starts_with("KF-") && tok.len() >= 8 {
+            return Some(tok.to_string());
+        }
+    }
+    None
+}
+
+/// Extract a Bangladesh mobile number from customer text (normalized `8801XXXXXXXXX`).
+pub fn extract_bd_phone(text: &str) -> Option<String> {
+    for raw_tok in text.split(|c: char| !(c.is_ascii_digit() || c == '+')) {
+        let digits: String = raw_tok.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.len() == 11 && digits.starts_with("01") {
+            return Some(format!("88{digits}"));
+        }
+        if digits.len() == 13 && digits.starts_with("8801") {
+            return Some(digits);
+        }
+    }
+    None
+}
+
+/// Detect messages that require pausing the bot and handing off to a human admin.
+pub fn classify_handoff_reason(text: &str) -> Option<&'static str> {
+    let t = text.trim().to_lowercase();
+    if t.contains("refund") || t.contains("রিফান্ড") || t.contains("টাকা ফেরত") || t.contains("ferot") {
+        return Some("refund_request");
+    }
+    if t.contains("complaint")
+        || t.contains("অভিযোগ")
+        || t.contains("খারাপ")
+        || t.contains("নষ্ট")
+        || t.contains("বাজে")
+        || t.contains("angry")
+        || t.contains("scam")
+        || t.contains("প্রতারণা")
+        || t.contains("ভুল পণ্য")
+    {
+        return Some("complaint");
+    }
+    if t.contains("address change")
+        || t.contains("ঠিকানা পরিবর্তন")
+        || t.contains("ঠিকানা ভুল")
+        || (t.contains("address") && (t.contains("change") || t.contains("wrong") || t.contains("update")))
+    {
+        return Some("address_change");
+    }
+    if t.contains("payment issue")
+        || t.contains("টাকা কেটে")
+        || t.contains("double charge")
+        || t.contains("পেমেন্ট সমস্যা")
+    {
+        return Some("payment_issue");
+    }
+    if t.contains("human")
+        || t.contains("admin")
+        || t.contains("manus")
+        || t.contains("মানুষ")
+        || t.contains("support")
+        || t.contains("agent")
+        || t.contains("কথা বলতে")
+        || t.contains("সাপোর্ট")
+        || t.contains("কল করুন")
+    {
+        return Some("customer_requested_admin");
+    }
+    None
+}
+
 pub fn match_auto_reply(text: &str, order_status_reply: Option<String>) -> Option<String> {
     if let Some(reply) = order_status_reply {
         return Some(reply);
@@ -467,33 +540,37 @@ pub fn match_auto_reply(text: &str, order_status_reply: Option<String>) -> Optio
     if t.is_empty() {
         return None;
     }
-    if t.contains("price") || t.contains("দাম") || t.contains("rate") {
+    if t.contains("price") || t.contains("দাম") || t.contains("rate") || t.contains("dam") || t.contains("koto") || t.contains("কত") {
         return Some(
-            "আমাদের খাঁটি সরিষার তেলের দাম:\n• 500ml: ৳165\n• 1L: ৳300\n• 2L: ৳600\n• 5L: ৳1,450\nবিস্তারিত: https://khandanifood.bd/products".to_string(),
+            "আমাদের খাঁটি সরিষার তেলের দাম:\n• 500ml: ৳165\n• 1L: ৳300\n• 2L: ৳600\n• 5L: ৳1,450\n\nঅর্ডার করতে ভিজিট করুন: https://khandanifood.bd/products\nঅথবা লিখুন: অর্ডার করব".to_string(),
         );
     }
-    if t.contains("delivery") || t.contains("ডেলিভারি") || t.contains("charge") || t.contains("চার্জ") {
+    if t.contains("delivery") || t.contains("ডেলিভারি") || t.contains("charge") || t.contains("চার্জ") || t.contains("vara") || t.contains("ভাড়া") {
         return Some(
             "ডেলিভারি চার্জ (ওজন অনুযায়ী):\n• ঢাকার ভিতরে: ১ কেজি ৳৮৫, ২ কেজি ৳১০৫\n• ঢাকা উপশহর: ১ কেজি ৳১০৫\n• ঢাকার বাইরে: ১ কেজি ৳১২৫\n৳৩,০০০+ অর্ডারে ফ্রি ডেলিভারি!".to_string(),
         );
     }
-    if t.contains("area") || t.contains("এলাকা") || t.contains("কোথায়") {
+    if t.contains("area") || t.contains("এলাকা") || t.contains("কোথায়") || t.contains("kothay") {
         return Some("আমরা সারা বাংলাদেশে (৬৪ জেলায়) ক্যাশ অন ডেলিভারিতে পণ্য পাঠাই।".to_string());
     }
     if t.contains("payment") || t.contains("পেমেন্ট") || t.contains("bkash") || t.contains("বিকাশ") || t.contains("cod") {
         return Some("আপনি সম্পূর্ণ ক্যাশ অন ডেলিভারিতে (COD) পণ্য হাতে পেয়ে মূল্য পরিশোধ করতে পারবেন।".to_string());
     }
-    if t.contains("human") || t.contains("support") || t.contains("agent") || t.contains("কথা") || t.contains("সাপোর্ট") {
-        return Some("আমাদের সাপোর্ট টিমকে জানানো হয়েছে। শীঘ্রই একজন প্রতিনিধি আপনার সাথে যোগাযোগ করবেন।".to_string());
-    }
-    if t == "hi" || t == "hello" || t == "menu" || t == "help" || t.contains("অর্ডার") || t.contains("status") {
+    if t == "hi"
+        || t == "hello"
+        || t == "menu"
+        || t == "help"
+        || t.contains("salam")
+        || t.contains("সালাম")
+        || t.contains("অর্ডার")
+        || t.contains("order koi")
+        || t.contains("status")
+    {
         return Some(
-            "আসসালামু আলাইকুম! খানদানী ফুডে স্বাগতম। যেকোনো অপশন লিখুন:\n• status / অর্ডার নম্বর (অর্ডারের অবস্থা)\n• দাম (পণ্যের তালিকা)\n• ডেলিভারি (চার্জ ও সময়)\n• পেমেন্ট (COD তথ্য)\n• সাপোর্ট (প্রতিনিধির সাথে কথা)\n\nমেসেজ বন্ধ করতে লিখুন: STOP".to_string(),
+            "আসসালামু আলাইকুম! খানদানী ফুডে স্বাগতম। যেকোনো অপশন লিখুন:\n1️⃣ status / অর্ডার নম্বর (অর্ডারের অবস্থা)\n2️⃣ দাম / dam (পণ্যের তালিকা)\n3️⃣ ডেলিভারি (চার্জ ও সময়)\n4️⃣ পেমেন্ট (COD তথ্য)\n5️⃣ admin / সাপোর্ট (প্রতিনিধির সাথে কথা)\n\nমেসেজ বন্ধ করতে লিখুন: STOP".to_string(),
         );
     }
-    Some(
-        "ধন্যবাদ আপনার মেসেজের জন্য! অর্ডারের অবস্থা জানতে আপনার অর্ডার নম্বর (যেমন KF-2026-...) অথবা \"দাম\" / \"ডেলিভারি\" / \"সাপোর্ট\" লিখুন। আমাদের টিম শীঘ্রই উত্তর দেবে।".to_string(),
-    )
+    None
 }
 
 pub async fn ensure_wa_schema_and_seed(pool: &MySqlPool) {
@@ -614,6 +691,14 @@ pub async fn ensure_wa_schema_and_seed(pool: &MySqlPool) {
     for s in stmts {
         let _ = sqlx::query(s).execute(pool).await;
     }
+
+    // Idempotent column additions for human handoff state
+    let _ = sqlx::query("ALTER TABLE wa_conversations ADD COLUMN bot_paused BOOLEAN NOT NULL DEFAULT FALSE")
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE wa_conversations ADD COLUMN handoff_reason VARCHAR(120) NULL")
+        .execute(pool)
+        .await;
 
     let _ = sqlx::query("INSERT IGNORE INTO wa_sessions (id, status) VALUES ('primary', 'disconnected')")
         .execute(pool)
@@ -1045,5 +1130,29 @@ mod tests {
             automation_paused: false,
         });
         assert_eq!(red.level, "red");
+    }
+
+    #[test]
+    fn extracts_order_and_phone_and_handoff_intents() {
+        assert_eq!(
+            extract_order_number("amar order kf-2026-ffb9ba koi?").as_deref(),
+            Some("KF-2026-FFB9BA")
+        );
+        assert_eq!(extract_order_number("no order here"), None);
+        assert_eq!(
+            extract_bd_phone("check 01896315082 please").as_deref(),
+            Some("8801896315082")
+        );
+        assert_eq!(
+            extract_bd_phone("num +8801712345678").as_deref(),
+            Some("8801712345678")
+        );
+        assert_eq!(classify_handoff_reason("I want a refund"), Some("refund_request"));
+        assert_eq!(classify_handoff_reason("অর্ডারটা নষ্ট ছিল"), Some("complaint"));
+        assert_eq!(classify_handoff_reason("ঠিকানা পরিবর্তন করব"), Some("address_change"));
+        assert_eq!(classify_handoff_reason("admin manus dorkar"), Some("customer_requested_admin"));
+        assert_eq!(classify_handoff_reason("dam koto?"), None);
+        assert!(match_auto_reply("dam koto?", None).is_some());
+        assert_eq!(match_auto_reply("totally random xyzabc", None), None);
     }
 }
