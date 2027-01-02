@@ -21,6 +21,9 @@ pub struct Config {
     pub b2_public_cdn_base: String,
     pub mail_from: String,
     pub mail_from_name: String,
+    pub wa_engine_url: String,
+    pub wa_engine_secret: String,
+    pub wa_session_key: String,
 }
 
 impl Config {
@@ -80,6 +83,15 @@ impl Config {
                 .unwrap_or_else(|_| "info@khandanifood.bd".to_string()),
             mail_from_name: env::var("MAIL_FROM_NAME")
                 .unwrap_or_else(|_| "Khandani Food".to_string()),
+            wa_engine_url: env::var("WA_ENGINE_URL").unwrap_or_default().trim().to_string(),
+            wa_engine_secret: env::var("WA_ENGINE_SECRET").unwrap_or_default(),
+            wa_session_key: env::var("WA_SESSION_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    env::var("JWT_SECRET")
+                        .unwrap_or_else(|_| "dev-only-change-jwt-secret-in-production".to_string())
+                }),
         }
     }
 }

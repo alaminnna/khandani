@@ -174,6 +174,33 @@ async fn main() {
                 .delete(routes::admin::delete_customer),
         )
         .route("/admin/customers/{id}/restore", post(routes::admin::restore_customer))
+        // WhatsApp Operations (separate oxidezap/whatsapp-rust engine bridge)
+        .route("/admin/whatsapp/summary", get(routes::whatsapp::get_summary))
+        .route("/admin/whatsapp/session", get(routes::whatsapp::get_session))
+        .route("/admin/whatsapp/session/qr", post(routes::whatsapp::request_qr))
+        .route("/admin/whatsapp/session/pairing-code", post(routes::whatsapp::request_pairing_code))
+        .route("/admin/whatsapp/session/reconnect", post(routes::whatsapp::reconnect_session))
+        .route("/admin/whatsapp/session/logout", post(routes::whatsapp::logout_session))
+        .route("/admin/whatsapp/conversations", get(routes::whatsapp::list_conversations))
+        .route("/admin/whatsapp/conversations/{id}/messages", get(routes::whatsapp::get_conversation_messages))
+        .route("/admin/whatsapp/conversations/{id}/read", post(routes::whatsapp::mark_conversation_read))
+        .route("/admin/whatsapp/conversations/{id}/assign", post(routes::whatsapp::assign_conversation))
+        .route("/admin/whatsapp/send", post(routes::whatsapp::send_message))
+        .route("/admin/whatsapp/templates", get(routes::whatsapp::list_templates))
+        .route("/admin/whatsapp/templates/preview", post(routes::whatsapp::preview_template))
+        .route("/admin/whatsapp/templates/{event_key}", axum::routing::patch(routes::whatsapp::patch_template))
+        .route(
+            "/admin/whatsapp/rules",
+            get(routes::whatsapp::get_settings).patch(routes::whatsapp::patch_settings),
+        )
+        .route("/admin/whatsapp/queue", get(routes::whatsapp::list_queue))
+        .route("/admin/whatsapp/queue/{id}/retry", post(routes::whatsapp::retry_message))
+        .route("/admin/whatsapp/health", get(routes::whatsapp::get_health))
+        .route("/admin/whatsapp/suppressions", post(routes::whatsapp::add_suppression))
+        .route("/admin/whatsapp/suppressions/{phone}", axum::routing::delete(routes::whatsapp::delete_suppression))
+        .route("/admin/whatsapp/context/order/{id}", get(routes::whatsapp::get_order_context))
+        .route("/admin/whatsapp/context/customer/{id}", get(routes::whatsapp::get_customer_context))
+        .route("/whatsapp/engine/webhook", post(routes::whatsapp::engine_webhook))
         .route("/admin/courier/status", get(routes::admin::get_courier_status))
         .route("/admin/reports/summary", get(routes::admin::get_reports_summary))
         .route(

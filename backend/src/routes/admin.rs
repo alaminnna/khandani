@@ -2154,6 +2154,15 @@ pub async fn cancel_order(
         json!({ "stock_restored": stock_restored }),
     )
     .await;
+    {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_oid = _oid.clone();
+        let wa_actor = claims.email.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_order_event(&wa_pool, &wa_cfg, &wa_oid, "cancelled", &wa_actor).await;
+        });
+    }
     Ok(Json(json!({ "id": id, "status": "cancelled", "stock_restored": stock_restored })))
 }
 
@@ -2185,6 +2194,16 @@ pub async fn set_order_status(
         json!({ "status": st, "stock_restored": stock_restored }),
     )
     .await;
+    if st != "pending" {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_oid = _oid.clone();
+        let wa_ev = st.clone();
+        let wa_actor = claims.email.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_order_event(&wa_pool, &wa_cfg, &wa_oid, &wa_ev, &wa_actor).await;
+        });
+    }
     Ok(Json(json!({ "id": id, "status": st, "stock_restored": stock_restored })))
 }
 

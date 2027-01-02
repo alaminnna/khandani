@@ -365,6 +365,9 @@ export default function DashboardPage() {
         </Card>
       </div>
 
+      {/* WhatsApp Operations Status Widget */}
+      <WhatsAppDashboardWidget isEn={isEn} />
+
       {/* Recent Orders — Desktop Table + Mobile Cards */}
       <Card className="rounded-2xl overflow-hidden shadow-soft">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -429,5 +432,70 @@ export default function DashboardPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+function WhatsAppDashboardWidget({ isEn }: { isEn: boolean }) {
+  const { data } = useQuery({
+    queryKey: ['wa-summary'],
+    queryFn: adminApi.getWaSummary,
+    staleTime: 60_000,
+  });
+
+  if (!data) return null;
+
+  return (
+    <Card className="rounded-2xl p-5 shadow-soft flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-bold">
+            {isEn ? 'WhatsApp Operations' : 'হোয়াটসঅ্যাপ অপারেশনস'}
+          </h2>
+          <Badge variant={data.status === 'connected' ? 'success' : 'warning'}>
+            {data.status === 'connected'
+              ? isEn
+                ? 'Connected'
+                : 'সংযুক্ত'
+              : isEn
+              ? 'Disconnected'
+              : 'বিচ্ছিন্ন'}
+          </Badge>
+          <Badge
+            variant={
+              data.risk_level === 'green'
+                ? 'success'
+                : data.risk_level === 'yellow'
+                ? 'warning'
+                : 'danger'
+            }
+          >
+            {isEn ? `Risk: ${data.risk_level.toUpperCase()}` : `ঝুঁকি: ${data.risk_level}`}
+          </Badge>
+        </div>
+        <p className="text-xs text-muted-foreground font-mono">
+          {data.phone_number || (data.engine_configured ? (isEn ? 'Not paired' : 'পেয়ার করা হয়নি') : (isEn ? 'Engine not configured (WA_ENGINE_URL)' : 'ইঞ্জিন সেট করা হয়নি'))}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-4 text-center text-xs tabular-nums">
+        <div>
+          <p className="font-bold text-base">{data.queued}</p>
+          <p className="text-muted-foreground">{isEn ? 'Queued' : 'কিউ'}</p>
+        </div>
+        <div>
+          <p className="font-bold text-base text-red-600">{data.failed_24h}</p>
+          <p className="text-muted-foreground">{isEn ? 'Failed' : 'ব্যর্থ'}</p>
+        </div>
+        <div>
+          <p className="font-bold text-base text-emerald-600">{data.unread}</p>
+          <p className="text-muted-foreground">{isEn ? 'Unread' : 'অপঠিত'}</p>
+        </div>
+        <Link
+          to="/whatsapp"
+          className="inline-flex h-9 items-center rounded-lg border border-border bg-background px-3 font-semibold hover:bg-muted"
+        >
+          {isEn ? 'Manage →' : 'ম্যানেজ →'}
+        </Link>
+      </div>
+    </Card>
   );
 }

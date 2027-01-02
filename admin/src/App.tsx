@@ -22,6 +22,7 @@ const HeroSlidesPage = lazy(() => import('@/pages/HeroSlidesPage'));
 const InventoryPage = lazy(() => import('@/pages/InventoryPage'));
 const CustomersPage = lazy(() => import('@/pages/CustomersPage'));
 const CustomerDetailPage = lazy(() => import('@/pages/CustomerDetailPage'));
+const WhatsAppPage = lazy(() => import('@/pages/WhatsAppPage'));
 const CourierPage = lazy(() => import('@/pages/CourierPage'));
 const DeliverySettingsPage = lazy(() => import('@/pages/DeliverySettingsPage'));
 const CouponsPage = lazy(() => import('@/pages/CouponsPage'));
@@ -120,6 +121,7 @@ export default function App() {
             <Route path="/inventory" element={<ProtectedRoute><InventoryPage /></ProtectedRoute>} />
             <Route path="/customers" element={<ProtectedRoute><CustomersPage /></ProtectedRoute>} />
             <Route path="/customers/:id" element={<ProtectedRoute><CustomerDetailPage /></ProtectedRoute>} />
+            <Route path="/whatsapp" element={<ProtectedRoute><WhatsAppPage /></ProtectedRoute>} />
             <Route path="/courier" element={<ProtectedRoute><CourierPage /></ProtectedRoute>} />
 
             {/* Owner-only routes (hidden from staff sidebar + 403 guarded here) */}

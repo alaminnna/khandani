@@ -474,6 +474,251 @@ export const adminApi = {
       db_status: string;
     }>('/version'),
 
+  // WhatsApp Operations (oxidezap/whatsapp-rust bridge)
+  getWaSummary: () =>
+    request<{
+      engine_configured: boolean;
+      status: string;
+      phone_number: string | null;
+      display_name: string | null;
+      last_seen_at: string | null;
+      queued: number;
+      failed_24h: number;
+      sent_24h: number;
+      unread: number;
+      risk_score: number;
+      risk_level: 'green' | 'yellow' | 'red';
+      risk_reasons: string[];
+    }>('/admin/whatsapp/summary'),
+  getWaSession: () =>
+    request<{
+      engine_configured: boolean;
+      status: string;
+      phone_number: string | null;
+      display_name: string | null;
+      profile_photo_url: string | null;
+      device_name: string | null;
+      battery_pct: number | null;
+      qr_data: string | null;
+      pairing_code: string | null;
+      last_seen_at: string | null;
+      session_expires_at: string | null;
+      last_error: string | null;
+      has_saved_state: boolean;
+    }>('/admin/whatsapp/session'),
+  requestWaQr: () => request<{ qr_data?: string }>('/admin/whatsapp/session/qr', { method: 'POST' }),
+  requestWaPairingCode: (phone_number: string) =>
+    request<{ pairing_code?: string }>('/admin/whatsapp/session/pairing-code', {
+      method: 'POST',
+      body: { phone_number },
+    }),
+  reconnectWaSession: () => request<{ ok?: boolean }>('/admin/whatsapp/session/reconnect', { method: 'POST' }),
+  logoutWaSession: () => request<{ logged_out: boolean }>('/admin/whatsapp/session/logout', { method: 'POST' }),
+  getWaConversations: (params?: { search?: string; filter?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.filter) q.set('filter', params.filter);
+    const qs = q.toString();
+    return request<
+      Array<{
+        id: string;
+        phone: string;
+        customer_id: string | null;
+        customer_name: string;
+        latest_order_id: string | null;
+        latest_order_number: string | null;
+        assigned_staff: string | null;
+        unread_count: number;
+        opted_out: boolean;
+        last_message_preview: string;
+        last_message_at: string | null;
+      }>
+    >(`/admin/whatsapp/conversations${qs ? `?${qs}` : ''}`);
+  },
+  getWaMessages: (convId: string) =>
+    request<
+      Array<{
+        id: string;
+        phone: string;
+        direction: 'inbound' | 'outbound';
+        msg_type: string;
+        body: string;
+        media_url: string | null;
+        order_id: string | null;
+        order_number: string | null;
+        event_key: string | null;
+        status: string;
+        error_reason: string | null;
+        attempts: number;
+        actor: string | null;
+        created_at: string;
+      }>
+    >(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/messages`),
+  markWaRead: (convId: string) =>
+    request<{ ok: boolean }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/read`, { method: 'POST' }),
+  assignWaChat: (convId: string, staff: string) =>
+    request<{ ok: boolean }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/assign`, {
+      method: 'POST',
+      body: { staff },
+    }),
+  sendWaMessage: (payload: {
+    phone: string;
+    body: string;
+    msg_type?: 'text' | 'image' | 'document' | 'location';
+    media_url?: string;
+    order_id?: string;
+    order_number?: string;
+    customer_name?: string;
+  }) =>
+    request<{ id: string; conversation_id: string; status: string; error_reason?: string | null }>(
+      '/admin/whatsapp/send',
+      { method: 'POST', body: payload }
+    ),
+  getWaTemplates: () =>
+    request<
+      Array<{
+        event_key: string;
+        label_en: string;
+        label_bn: string;
+        enabled: boolean;
+        delay_minutes: number;
+        allow_after_opt_out: boolean;
+        body_bn: string;
+        body_en: string;
+        variants_bn: string[];
+        variants_en: string[];
+      }>
+    >('/admin/whatsapp/templates'),
+  updateWaTemplate: (
+    eventKey: string,
+    patch: Partial<{
+      enabled: boolean;
+      delay_minutes: number;
+      allow_after_opt_out: boolean;
+      body_bn: string;
+      body_en: string;
+      variants_bn: string[];
+      variants_en: string[];
+    }>
+  ) =>
+    request<{ ok: boolean }>(`/admin/whatsapp/templates/${encodeURIComponent(eventKey)}`, {
+      method: 'PATCH',
+      body: patch,
+    }),
+  previewWaTemplate: (body: string, order_id?: string, variants?: string[]) =>
+    request<{ rendered: string }>('/admin/whatsapp/templates/preview', {
+      method: 'POST',
+      body: { body, order_id, variants },
+    }),
+  getWaRules: () =>
+    request<{
+      automation_paused: boolean;
+      pause_reason: string | null;
+      hourly_cap: number;
+      daily_cap: number;
+      min_delay_secs: number;
+      max_delay_secs: number;
+      warmup_mode: boolean;
+      warmup_day: number;
+      auto_pause_fail_rate_pct: number;
+      working_hours_start: string;
+      working_hours_end: string;
+      away_message_bn: string;
+      away_message_en: string;
+      bot_enabled: boolean;
+      default_lang: string;
+    }>('/admin/whatsapp/rules'),
+  updateWaRules: (patch: Record<string, unknown>) =>
+    request<{ ok: boolean }>('/admin/whatsapp/rules', { method: 'PATCH', body: patch }),
+  getWaQueue: (params?: { status?: string; search?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    return request<
+      Array<{
+        id: string;
+        phone: string;
+        direction: string;
+        msg_type: string;
+        body: string;
+        order_number: string | null;
+        event_key: string | null;
+        status: string;
+        error_reason: string | null;
+        attempts: number;
+        max_attempts: number;
+        actor: string | null;
+        created_at: string;
+      }>
+    >(`/admin/whatsapp/queue${qs ? `?${qs}` : ''}`);
+  },
+  retryWaMessage: (id: string) =>
+    request<{ status: string; error_reason?: string }>(`/admin/whatsapp/queue/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+    }),
+  getWaHealth: () =>
+    request<{
+      risk_score: number;
+      risk_level: 'green' | 'yellow' | 'red';
+      risk_reasons: string[];
+      fail_rate_pct: number;
+      sent_24h: number;
+      sent_1h: number;
+      failed_24h: number;
+      queued_count: number;
+      opt_out_count: number;
+      effective_daily_cap: number;
+      hourly_cap: number;
+      rate_allowed: boolean;
+      rate_reason: string | null;
+      suppressions: Array<{
+        phone: string;
+        reason: string;
+        note: string;
+        source: string;
+        created_at: string;
+      }>;
+    }>('/admin/whatsapp/health'),
+  addWaSuppression: (phone: string, reason = 'manual', note = '') =>
+    request<{ ok: boolean; phone: string }>('/admin/whatsapp/suppressions', {
+      method: 'POST',
+      body: { phone, reason, note },
+    }),
+  removeWaSuppression: (phone: string) =>
+    request<{ deleted: boolean }>(`/admin/whatsapp/suppressions/${encodeURIComponent(phone)}`, {
+      method: 'DELETE',
+    }),
+  getWaOrderContext: (id: string) =>
+    request<{
+      phone: string;
+      customer_name: string;
+      order_number: string;
+      messages: Array<{
+        id: string;
+        direction: string;
+        body: string;
+        status: string;
+        event_key: string | null;
+        error_reason: string | null;
+        created_at: string;
+      }>;
+    }>(`/admin/whatsapp/context/order/${encodeURIComponent(id)}`),
+  getWaCustomerContext: (id: string) =>
+    request<{
+      phone: string;
+      customer_name: string;
+      messages: Array<{
+        id: string;
+        direction: string;
+        body: string;
+        status: string;
+        event_key: string | null;
+        error_reason: string | null;
+        created_at: string;
+      }>;
+    }>(`/admin/whatsapp/context/customer/${encodeURIComponent(id)}`),
+
   // ISR Revalidation Webhook (calls Next.js /api/revalidate in live mode)
   triggerRevalidate: async (paths: string[] = ['/', '/products']) => {
     if (USE_MOCKS) return { ok: true, mode: 'mock', paths };

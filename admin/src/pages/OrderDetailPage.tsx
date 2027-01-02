@@ -21,6 +21,7 @@ import { formatBdt, formatDateTime, formatRelativeTime } from '@/lib/utils';
 import type { OrderStatus } from '@/types/api';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
+import { WhatsAppContextPanel } from '@/components/WhatsAppContextPanel';
 import { Badge, Card, Input, Label, Modal, Skeleton, StatusBadge, Textarea } from '@/components/ui/primitives';
 
 function areaLabel(area: string | undefined, isEn: boolean): string {
@@ -605,6 +606,11 @@ export default function OrderDetailPage() {
               </div>
             </Modal>
           )}
+
+          {/* WhatsApp Chat Panel */}
+          <div className="print:hidden">
+            <WhatsAppContextPanel mode="order" id={order.id} orderNumber={order.order_number} />
+          </div>
 
           {/* Status Timeline + Add Note */}
           <Card className="p-5 space-y-4 print:hidden">

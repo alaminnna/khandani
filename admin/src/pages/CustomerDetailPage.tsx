@@ -23,6 +23,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useIsEn } from '@/stores/langStore';
 import type { DeliveryArea } from '@/types/api';
 import { Button } from '@/components/ui/button';
+import { WhatsAppContextPanel } from '@/components/WhatsAppContextPanel';
 import {
   Badge,
   Card,
@@ -396,6 +397,9 @@ export default function CustomerDetailPage() {
           </div>
         )}
       </Card>
+
+      {/* WhatsApp Chat Panel */}
+      <WhatsAppContextPanel mode="customer" id={c.id} />
 
       {/* Customer Reviews */}
       <Card className="overflow-hidden">
