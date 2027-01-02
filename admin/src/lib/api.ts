@@ -580,6 +580,7 @@ export const adminApi = {
       session_expires_at: string | null;
       last_error: string | null;
       has_saved_state: boolean;
+      engine_running?: boolean;
     }>('/admin/whatsapp/session'),
   requestWaQr: () =>
     request<{ qr_data?: string }>('/admin/whatsapp/session/qr', { method: 'POST', silent: true }),
@@ -590,7 +591,15 @@ export const adminApi = {
       silent: true,
     }),
   reconnectWaSession: () =>
-    request<{ ok?: boolean }>('/admin/whatsapp/session/reconnect', { method: 'POST', silent: true }),
+    request<{ ok?: boolean; mode?: string }>('/admin/whatsapp/session/reconnect', { method: 'POST', silent: true }),
+  syncWaSession: () =>
+    request<{
+      ok: boolean;
+      engine_running: boolean;
+      phone_number: string | null;
+      display_name: string | null;
+      device_name: string | null;
+    }>('/admin/whatsapp/session/sync', { method: 'POST', silent: true }),
   logoutWaSession: () =>
     request<{ logged_out: boolean }>('/admin/whatsapp/session/logout', { method: 'POST', silent: true }),
   rotateWaSecret: () =>

@@ -191,6 +191,7 @@ async fn main() {
         .route("/admin/whatsapp/session/qr", post(routes::whatsapp::request_qr))
         .route("/admin/whatsapp/session/pairing-code", post(routes::whatsapp::request_pairing_code))
         .route("/admin/whatsapp/session/reconnect", post(routes::whatsapp::reconnect_session))
+        .route("/admin/whatsapp/session/sync", post(routes::whatsapp::sync_session))
         .route("/admin/whatsapp/session/logout", post(routes::whatsapp::logout_session))
         .route("/admin/whatsapp/secrets/rotate", post(routes::whatsapp::rotate_secret))
         .route("/admin/whatsapp/conversations", get(routes::whatsapp::list_conversations))

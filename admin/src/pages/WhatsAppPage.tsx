@@ -1,11 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   BatteryCharging,
-  CheckCheck,
-  Clock,
   FileText,
   KeyRound,
   ListChecks,
@@ -14,14 +11,11 @@ import {
   MessageSquare,
   QrCode,
   RefreshCw,
-  Search,
-  Send,
   ShieldCheck,
   Sliders,
   Smartphone,
   Trash2,
   Wifi,
-  WifiOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminApi } from '@/lib/api';
@@ -30,15 +24,9 @@ import { useAuthStore } from '@/stores/authStore';
 import { useIsEn } from '@/stores/langStore';
 import { Button } from '@/components/ui/button';
 import { Badge, Card, Input, Label, Modal, Skeleton, Textarea } from '@/components/ui/primitives';
+import { WhatsAppInbox } from '@/components/whatsapp/WhatsAppInbox';
 
 type TabKey = 'connection' | 'inbox' | 'templates' | 'rules' | 'queue' | 'health';
-
-const QUICK_REPLIES = [
-  { label: 'Confirming', text: 'আসসালামু আলাইকুম! আপনার অর্ডারটি কনফার্ম করার জন্য কল করছি।' },
-  { label: 'Shipped', text: 'আপনার অর্ডারটি কুরিয়ারে পাঠানো হয়েছে। ১–৩ দিনের মধ্যে পেয়ে যাবেন।' },
-  { label: 'Delivery Fee', text: 'ডেলিভারি চার্জ: ঢাকার ভিতরে ১ কেজি ৳৮৫, উপশহর ৳১০৫, বাইরে ৳১২৫।' },
-  { label: 'Thanks', text: 'খানদানী ফুডের সাথে থাকার জন্য অসংখ্য ধন্যবাদ!' },
-];
 
 const VAR_CHIPS = [
   '{name}',
@@ -79,13 +67,13 @@ export default function WhatsAppPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
-            <MessageSquare className="h-6 w-6 text-emerald-600" />
+            <MessageSquare className="h-6 w-6 text-[#0d4a36] dark:text-emerald-400" />
             {isEn ? 'WhatsApp Operations' : 'হোয়াটসঅ্যাপ অপারেশনস'}
           </h1>
           <p className="text-sm text-muted-foreground">
             {isEn
-              ? 'Powered by oxidezap/whatsapp-rust bridge · Encrypted session · Anti-ban pacing'
-              : 'oxidezap/whatsapp-rust ইঞ্জিন ব্রিজ · এনক্রিপ্টেড সেশন · অ্যান্টি-ব্যান সুরক্ষা'}
+              ? 'Khandani Business WhatsApp · Encrypted session · Anti-ban pacing'
+              : 'খানদানী বিজনেস হোয়াটসঅ্যাপ · এনক্রিপ্টেড সেশন · অ্যান্টি-ব্যান সুরক্ষা'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -121,13 +109,13 @@ export default function WhatsAppPage() {
           <div className="text-xs space-y-1">
             <p className="font-bold text-foreground">
               {isEn
-                ? 'WhatsApp Engine Not Connected — Messages Queued Safely'
-                : 'হোয়াটসঅ্যাপ ইঞ্জিন সংযুক্ত নয় — মেসেজ নিরাপদে কিউতে আছে'}
+                ? 'WhatsApp Not Connected — Messages Queued Safely'
+                : 'হোয়াটসঅ্যাপ সংযুক্ত নয় — মেসেজ নিরাপদে কিউতে আছে'}
             </p>
             <p className="text-muted-foreground">
               {isEn
-                ? 'Secrets and session keys are auto-generated and encrypted in the database automatically (no manual setup required). Once the engine worker is live and paired via QR below, queued messages retry automatically — nothing is marked "sent" prematurely.'
-                : 'সিক্রেট ও সেশন কী ডাটাবেজে স্বয়ংক্রিয়ভাবে এনক্রিপ্ট করে সংরক্ষিত হয় (কোনো ম্যানুয়াল সেটআপ লাগে না)। নিচে QR স্ক্যান করে যুক্ত করলে কিউতে থাকা মেসেজ স্বয়ংক্রিয়ভাবে পাঠানো হবে।'}
+                ? 'Scan the QR code below or use Reconnect to restore your paired device. Queued messages will send automatically once connected.'
+                : 'নিচে QR স্ক্যান করুন অথবা পুনরায় সংযোগ দিন। সংযুক্ত হলেই কিউতে থাকা মেসেজ স্বয়ংক্রিয়ভাবে পাঠানো হবে।'}
             </p>
           </div>
         </Card>
@@ -145,7 +133,7 @@ export default function WhatsAppPage() {
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors',
                 tab === t.key
-                  ? 'border-primary bg-primary text-primary-foreground'
+                  ? 'border-[#0d4a36] bg-[#0d4a36] text-[#faf7f0] dark:border-emerald-600 dark:bg-emerald-700'
                   : 'border-border bg-card hover:bg-muted'
               )}
             >
@@ -166,8 +154,14 @@ export default function WhatsAppPage() {
         })}
       </div>
 
-      {tab === 'connection' && <ConnectionTab isEn={isEn} isOwner={isOwner} onRefresh={() => qc.invalidateQueries({ queryKey: ['wa-summary'] })} />}
-      {tab === 'inbox' && <InboxTab isEn={isEn} />}
+      {tab === 'connection' && (
+        <ConnectionTab
+          isEn={isEn}
+          isOwner={isOwner}
+          onRefresh={() => qc.invalidateQueries({ queryKey: ['wa-summary'] })}
+        />
+      )}
+      {tab === 'inbox' && <WhatsAppInbox isEn={isEn} />}
       {tab === 'templates' && <TemplatesTab isEn={isEn} />}
       {tab === 'rules' && <RulesTab isEn={isEn} />}
       {tab === 'queue' && <QueueTab isEn={isEn} />}
@@ -184,6 +178,7 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
   const [qrCountdown, setQrCountdown] = useState(0);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState('');
+  const [showRepair, setShowRepair] = useState(false);
 
   const { data: session, isLoading } = useQuery({
     queryKey: ['wa-session'],
@@ -207,8 +202,8 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
       e instanceof Error
         ? e.message
         : isEn
-        ? 'WhatsApp engine is offline or starting.'
-        : 'হোয়াটসঅ্যাপ ইঞ্জিন অফলাইন বা চালু হচ্ছে।';
+        ? 'WhatsApp is offline or starting.'
+        : 'হোয়াটসঅ্যাপ অফলাইন বা চালু হচ্ছে।';
     setEngineErr(msg);
     toast.error(msg, { id: 'wa-engine-err' });
   };
@@ -242,8 +237,35 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
   const reconnectMut = useMutation({
     mutationFn: adminApi.reconnectWaSession,
     onMutate: () => setEngineErr(''),
-    onSuccess: () => {
-      toast.success(isEn ? 'Reconnect triggered' : 'পুনরায় সংযোগ শুরু হয়েছে', { id: 'wa-reconnect-ok' });
+    onSuccess: (res) => {
+      toast.success(
+        res?.mode === 'tidb_restore'
+          ? isEn
+            ? 'Restoring saved session...'
+            : 'সংরক্ষিত সেশন পুনরায় যুক্ত হচ্ছে...'
+          : isEn
+          ? 'Reconnect started'
+          : 'পুনরায় সংযোগ শুরু হয়েছে',
+        { id: 'wa-reconnect-ok' }
+      );
+      invalidate();
+    },
+    onError: showEngineError,
+  });
+
+  const syncMut = useMutation({
+    mutationFn: adminApi.syncWaSession,
+    onSuccess: (res) => {
+      toast.success(
+        res.phone_number
+          ? isEn
+            ? `Synced: ${res.display_name || res.phone_number}`
+            : `সিঙ্ক সম্পন্ন: ${res.display_name || res.phone_number}`
+          : isEn
+          ? 'Identity checked — waiting for device info'
+          : 'তথ্য যাচাই হয়েছে — ডিভাইস তথ্যের অপেক্ষায়',
+        { id: 'wa-sync-ok' }
+      );
       invalidate();
     },
     onError: showEngineError,
@@ -255,6 +277,7 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
       toast.success(isEn ? 'WhatsApp session logged out' : 'হোয়াটসঅ্যাপ সেশন লগআউট হয়েছে', { id: 'wa-logout-ok' });
       setLogoutOpen(false);
       setConfirmLogout('');
+      setShowRepair(false);
       setQrCountdown(0);
       invalidate();
     },
@@ -266,8 +289,8 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
     onSuccess: () => {
       toast.success(
         isEn
-          ? 'Engine secret rotated in DB (no env changes needed)'
-          : 'ইঞ্জিন সিক্রেট ডাটাবেজে রোটেশন হয়েছে',
+          ? 'Session security key rotated'
+          : 'সেশন সিকিউরিটি কী পরিবর্তন হয়েছে',
         { id: 'wa-rotate-ok' }
       );
       invalidate();
@@ -291,61 +314,84 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
 
   if (isLoading) return <Skeleton className="h-48 w-full rounded-2xl" />;
 
+  const isConnected = session?.status === 'connected';
+  const showPairingCard = !isConnected || showRepair;
+  const initials = (session?.display_name || 'KF')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || 'KF';
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {session?.status === 'connected' ? (
-              <Wifi className="h-5 w-5 text-emerald-600" />
-            ) : (
-              <WifiOff className="h-5 w-5 text-amber-500" />
-            )}
-            <h2 className="font-bold">{isEn ? 'Session Status' : 'সেশন অবস্থা'}</h2>
+      <Card className="p-5 space-y-4 border-[#ded6c5] dark:border-[#24342c]">
+        {/* Connected Business Identity Header */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative shrink-0">
+              {session?.profile_photo_url ? (
+                <img
+                  src={session.profile_photo_url}
+                  alt={session.display_name || 'WhatsApp'}
+                  className="h-12 w-12 rounded-full object-cover border border-border"
+                />
+              ) : (
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#0d4a36] text-sm font-bold text-[#faf7f0]">
+                  {initials}
+                </div>
+              )}
+              <span
+                className={cn(
+                  'absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-card',
+                  isConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                )}
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-bold truncate">
+                {session?.display_name || (isEn ? 'Khandani Business WhatsApp' : 'খানদানী বিজনেস হোয়াটসঅ্যাপ')}
+              </h2>
+              <p className="font-mono text-xs text-muted-foreground truncate">
+                {session?.phone_number ? `+${session.phone_number.replace(/^\+/, '')}` : isEn ? 'Number syncing…' : 'নম্বর সিঙ্ক হচ্ছে…'}
+              </p>
+            </div>
           </div>
-          <Badge variant={session?.status === 'connected' ? 'success' : 'warning'}>
-            {session?.status || 'disconnected'}
+          <Badge variant={isConnected ? 'success' : 'warning'}>
+            {isConnected ? (isEn ? 'Connected' : 'সংযুক্ত') : session?.status || 'disconnected'}
           </Badge>
         </div>
 
         <dl className="grid grid-cols-2 gap-3 text-xs">
-          <div className="rounded-lg bg-muted/40 p-3">
-            <dt className="text-muted-foreground">{isEn ? 'Number' : 'নম্বর'}</dt>
-            <dd className="font-mono font-semibold mt-0.5">{session?.phone_number || '—'}</dd>
-          </div>
-          <div className="rounded-lg bg-muted/40 p-3">
-            <dt className="text-muted-foreground">{isEn ? 'Name' : 'নাম'}</dt>
-            <dd className="font-semibold mt-0.5">{session?.display_name || '—'}</dd>
-          </div>
-          <div className="rounded-lg bg-muted/40 p-3">
+          <div className="rounded-xl bg-[#faf6ee] dark:bg-[#192620] p-3 border border-[#eae2d3] dark:border-[#24342c]">
             <dt className="text-muted-foreground flex items-center gap-1">
               <Smartphone className="h-3 w-3" /> {isEn ? 'Device' : 'ডিভাইস'}
             </dt>
-            <dd className="font-semibold mt-0.5">{session?.device_name || '—'}</dd>
+            <dd className="font-semibold mt-0.5">{session?.device_name || (isConnected ? 'Khandani Business Web' : '—')}</dd>
           </div>
-          <div className="rounded-lg bg-muted/40 p-3">
+          <div className="rounded-xl bg-[#faf6ee] dark:bg-[#192620] p-3 border border-[#eae2d3] dark:border-[#24342c]">
             <dt className="text-muted-foreground flex items-center gap-1">
               <BatteryCharging className="h-3 w-3" /> {isEn ? 'Battery' : 'ব্যাটারি'}
             </dt>
-            <dd className="font-semibold mt-0.5">
+            <dd className="font-semibold mt-0.5 tabular-nums">
               {session?.battery_pct != null ? `${session.battery_pct}%` : '—'}
             </dd>
           </div>
-          <div className="rounded-lg bg-muted/40 p-3">
+          <div className="rounded-xl bg-[#faf6ee] dark:bg-[#192620] p-3 border border-[#eae2d3] dark:border-[#24342c]">
             <dt className="text-muted-foreground">{isEn ? 'Encrypted Backup' : 'এনক্রিপ্টেড ব্যাকআপ'}</dt>
-            <dd className="font-semibold mt-0.5">
+            <dd className="font-semibold mt-0.5 text-emerald-700 dark:text-emerald-400">
               {session?.has_saved_state
                 ? isEn
-                  ? 'Saved in DB'
-                  : 'ডাটাবেজে সংরক্ষিত'
+                  ? 'Active & Encrypted'
+                  : 'সক্রিয় ও এনক্রিপ্টেড'
                 : isEn
                 ? 'None yet'
                 : 'এখনো নেই'}
             </dd>
           </div>
-          <div className="rounded-lg bg-muted/40 p-3">
+          <div className="rounded-xl bg-[#faf6ee] dark:bg-[#192620] p-3 border border-[#eae2d3] dark:border-[#24342c]">
             <dt className="text-muted-foreground">{isEn ? 'Last Seen' : 'সর্বশেষ সংযোগ'}</dt>
-            <dd className="font-semibold mt-0.5">
+            <dd className="font-semibold mt-0.5 tabular-nums">
               {session?.last_seen_at ? formatDateTime(session.last_seen_at) : '—'}
             </dd>
           </div>
@@ -358,8 +404,12 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
         )}
 
         <div className="flex flex-wrap gap-2 pt-2">
+          <Button size="sm" variant="outline" onClick={() => syncMut.mutate()} disabled={syncMut.isPending}>
+            <RefreshCw className={cn('h-3.5 w-3.5', syncMut.isPending && 'animate-spin')} />
+            {isEn ? 'Sync Profile' : 'প্রোফাইল সিঙ্ক'}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => reconnectMut.mutate()} disabled={reconnectMut.isPending}>
-            <RefreshCw className={cn('h-3.5 w-3.5', reconnectMut.isPending && 'animate-spin')} />
+            <Wifi className={cn('h-3.5 w-3.5', reconnectMut.isPending && 'animate-pulse')} />
             {isEn ? 'Reconnect' : 'পুনরায় সংযোগ'}
           </Button>
           {isOwner && (
@@ -371,82 +421,115 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
                 disabled={rotateMut.isPending}
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                {isEn ? 'Rotate Secret' : 'সিক্রেট পরিবর্তন'}
+                {isEn ? 'Rotate Key' : 'কী পরিবর্তন'}
               </Button>
               <Button size="sm" variant="destructive" onClick={() => setLogoutOpen(true)}>
                 <LogOut className="h-3.5 w-3.5" />
-                {isEn ? 'Logout Session' : 'সেশন লগআউট'}
+                {isEn ? 'Logout' : 'লগআউট'}
               </Button>
             </>
           )}
         </div>
       </Card>
 
-      <Card className="p-5 space-y-4">
-        <h2 className="font-bold flex items-center gap-2">
-          <QrCode className="h-5 w-5 text-primary" />
-          {isEn ? 'Pair Device (QR or Phone Code)' : 'ডিভাইস যুক্ত করুন (QR / কোড)'}
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => qrMut.mutate()} disabled={qrMut.isPending}>
-            {qrMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-            {qrCountdown > 0
-              ? isEn
-                ? `Refresh QR (${qrCountdown}s)`
-                : `QR রিফ্রেশ (${qrCountdown}s)`
-              : isEn
-              ? 'Generate QR Code'
-              : 'QR কোড তৈরি করুন'}
-          </Button>
-        </div>
-        {engineErr && (
-          <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-            {engineErr}
-          </p>
-        )}
-        {session?.qr_data && (
-          <div className="rounded-xl border border-border bg-white p-4 text-center space-y-2">
-            {session.qr_data.startsWith('data:image') ? (
-              <img src={session.qr_data} alt="WhatsApp QR" className="mx-auto h-48 w-48" />
-            ) : (
-              <p className="font-mono text-[10px] break-all text-black">{session.qr_data}</p>
+      {!showPairingCard ? (
+        <Card className="p-5 flex flex-col justify-between gap-4 border-emerald-500/30 bg-[#f6f1e7] dark:bg-[#13201a]">
+          <div className="space-y-3">
+            <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0d4a36] text-[#faf7f0]">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <h2 className="text-lg font-bold">
+              {isEn ? 'Device Connected & Protected' : 'ডিভাইস সংযুক্ত ও সুরক্ষিত'}
+            </h2>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {isEn
+                ? 'Your WhatsApp business session is encrypted and persists automatically across server restarts. Order notifications, customer replies, and status updates are active.'
+                : 'আপনার হোয়াটসঅ্যাপ বিজনেস সেশন এনক্রিপ্টেড অবস্থায় সংরক্ষিত আছে এবং সার্ভার রিস্টার্টের পরেও স্বয়ংক্রিয়ভাবে চালু থাকে। অর্ডার আপডেট ও ইনবক্স এখন সক্রিয়।'}
+            </p>
+          </div>
+          {isOwner && (
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-[#e4ddce] dark:border-[#24342c]">
+              <Button size="sm" variant="outline" onClick={() => setShowRepair(true)}>
+                <QrCode className="h-3.5 w-3.5" />
+                {isEn ? 'Pair Another Device' : 'অন্য ডিভাইস যুক্ত করুন'}
+              </Button>
+            </div>
+          )}
+        </Card>
+      ) : (
+        <Card className="p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold flex items-center gap-2">
+              <QrCode className="h-5 w-5 text-[#0d4a36] dark:text-emerald-400" />
+              {isEn ? 'Pair Device (QR or Phone Code)' : 'ডিভাইস যুক্ত করুন (QR / কোড)'}
+            </h2>
+            {isConnected && (
+              <Button size="sm" variant="ghost" onClick={() => setShowRepair(false)}>
+                {isEn ? 'Hide' : 'লুকান'}
+              </Button>
             )}
-            {qrCountdown > 0 && (
-              <p className="text-[11px] text-zinc-600 tabular-nums">
-                {isEn ? `Expires in ${qrCountdown}s` : `${qrCountdown} সেকেন্ডে মেয়াদ শেষ`}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => qrMut.mutate()} disabled={qrMut.isPending} className="bg-[#0d4a36] hover:bg-[#093829] text-[#faf7f0]">
+              {qrMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
+              {qrCountdown > 0
+                ? isEn
+                  ? `Refresh QR (${qrCountdown}s)`
+                  : `QR রিফ্রেশ (${qrCountdown}s)`
+                : isEn
+                ? 'Generate QR Code'
+                : 'QR কোড তৈরি করুন'}
+            </Button>
+          </div>
+          {engineErr && (
+            <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+              {engineErr}
+            </p>
+          )}
+          {session?.qr_data && (
+            <div className="rounded-xl border border-border bg-white p-4 text-center space-y-2">
+              {session.qr_data.startsWith('data:image') ? (
+                <img src={session.qr_data} alt="WhatsApp QR" className="mx-auto h-48 w-48" />
+              ) : (
+                <p className="font-mono text-[10px] break-all text-black">{session.qr_data}</p>
+              )}
+              {qrCountdown > 0 && (
+                <p className="text-[11px] text-zinc-600 tabular-nums">
+                  {isEn ? `Expires in ${qrCountdown}s` : `${qrCountdown} সেকেন্ডে মেয়াদ শেষ`}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="border-t border-border pt-4 space-y-2">
+            <Label>{isEn ? 'Pairing Code (alternative to QR)' : 'পেয়ারিং কোড (QR-এর বিকল্প)'}</Label>
+            <div className="flex gap-2">
+              <Input
+                value={pairingPhone}
+                onChange={(e) => {
+                  setPairingPhone(e.target.value);
+                  if (phoneErr) setPhoneErr('');
+                }}
+                placeholder="017XXXXXXXX"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!pairingPhone.trim() || pairMut.isPending}
+                onClick={handleRequestPairing}
+              >
+                {pairMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
+                {isEn ? 'Get Code' : 'কোড নিন'}
+              </Button>
+            </div>
+            {phoneErr && <p className="text-xs text-red-600 dark:text-red-400">{phoneErr}</p>}
+            {session?.pairing_code && (
+              <p className="rounded-lg bg-muted p-3 text-center font-mono text-lg font-extrabold tracking-widest">
+                {session.pairing_code}
               </p>
             )}
           </div>
-        )}
-        <div className="border-t border-border pt-4 space-y-2">
-          <Label>{isEn ? 'Pairing Code (alternative to QR)' : 'পেয়ারিং কোড (QR-এর বিকল্প)'}</Label>
-          <div className="flex gap-2">
-            <Input
-              value={pairingPhone}
-              onChange={(e) => {
-                setPairingPhone(e.target.value);
-                if (phoneErr) setPhoneErr('');
-              }}
-              placeholder="017XXXXXXXX"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!pairingPhone.trim() || pairMut.isPending}
-              onClick={handleRequestPairing}
-            >
-              {pairMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
-              {isEn ? 'Get Code' : 'কোড নিন'}
-            </Button>
-          </div>
-          {phoneErr && <p className="text-xs text-red-600 dark:text-red-400">{phoneErr}</p>}
-          {session?.pairing_code && (
-            <p className="rounded-lg bg-muted p-3 text-center font-mono text-lg font-extrabold tracking-widest">
-              {session.pairing_code}
-            </p>
-          )}
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {logoutOpen && (
         <Modal
@@ -460,7 +543,7 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">
               {isEn
-                ? 'Logging out clears the encrypted session blob. Templates, logs, and queued messages stay safe. Type LOGOUT to confirm.'
+                ? 'Logging out clears the encrypted session. Templates, logs, and queued messages stay safe. Type LOGOUT to confirm.'
                 : 'লগআউট করলে এনক্রিপ্টেড সেশন মুছে যাবে। টেমপ্লেট, লগ ও কিউ নিরাপদ থাকবে। নিশ্চিত করতে LOGOUT লিখুন।'}
             </p>
             <Input
@@ -483,247 +566,6 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
           </div>
         </Modal>
       )}
-    </div>
-  );
-}
-
-function InboxTab({ isEn }: { isEn: boolean }) {
-  const qc = useQueryClient();
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
-  const [mediaUrl, setMediaUrl] = useState('');
-  const [msgType, setMsgType] = useState<'text' | 'image' | 'document' | 'location'>('text');
-
-  const { data: convs = [], isLoading } = useQuery({
-    queryKey: ['wa-convs', search, filter],
-    queryFn: () => adminApi.getWaConversations({ search: search || undefined, filter }),
-    refetchInterval: 15_000,
-  });
-  const active = convs.find((c) => c.id === activeId) || convs[0] || null;
-
-  const { data: messages = [] } = useQuery({
-    queryKey: ['wa-msgs', active?.id],
-    queryFn: () => adminApi.getWaMessages(active!.id),
-    enabled: Boolean(active?.id),
-    refetchInterval: 10_000,
-  });
-
-  const sendMut = useMutation({
-    mutationFn: () =>
-      adminApi.sendWaMessage({
-        phone: active!.phone,
-        body: draft.trim(),
-        msg_type: msgType,
-        media_url: mediaUrl.trim() || undefined,
-        order_id: active?.latest_order_id || undefined,
-        order_number: active?.latest_order_number || undefined,
-        customer_name: active?.customer_name || undefined,
-      }),
-    onSuccess: (res) => {
-      setDraft('');
-      setMediaUrl('');
-      setMsgType('text');
-      if (res.status === 'sent') {
-        toast.success(isEn ? 'Sent' : 'পাঠানো হয়েছে');
-      } else {
-        toast.info(res.error_reason || (isEn ? 'Queued' : 'কিউতে রাখা হয়েছে'));
-      }
-      qc.invalidateQueries({ queryKey: ['wa-msgs', active?.id] });
-      qc.invalidateQueries({ queryKey: ['wa-convs'] });
-      qc.invalidateQueries({ queryKey: ['wa-summary'] });
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
-  });
-
-  return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      {/* Conversations list */}
-      <Card className="p-3 space-y-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={isEn ? 'Search phone, name, order...' : 'ফোন, নাম, অর্ডার খুঁজুন...'}
-            className="pl-9"
-          />
-        </div>
-        <div className="flex flex-wrap gap-1">
-          {[
-            { k: 'all', l: isEn ? 'All' : 'সব' },
-            { k: 'unread', l: isEn ? 'Unread' : 'অপঠিত' },
-            { k: 'ordered', l: isEn ? 'Order Linked' : 'অর্ডার যুক্ত' },
-            { k: 'opted_out', l: isEn ? 'Opted Out' : 'অপ্ট-আউট' },
-          ].map((f) => (
-            <button
-              key={f.k}
-              type="button"
-              onClick={() => setFilter(f.k)}
-              className={cn(
-                'rounded-md border px-2 py-1 text-[11px] font-semibold',
-                filter === f.k ? 'border-primary bg-primary text-primary-foreground' : 'border-border'
-              )}
-            >
-              {f.l}
-            </button>
-          ))}
-        </div>
-        <div className="max-h-[420px] overflow-y-auto divide-y divide-border">
-          {isLoading ? (
-            <Skeleton className="h-24 w-full" />
-          ) : convs.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              {isEn ? 'No conversations yet.' : 'এখনো কোনো চ্যাট নেই।'}
-            </p>
-          ) : (
-            convs.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  setActiveId(c.id);
-                  if (c.unread_count > 0) {
-                    adminApi.markWaRead(c.id).then(() => {
-                      qc.invalidateQueries({ queryKey: ['wa-convs'] });
-                      qc.invalidateQueries({ queryKey: ['wa-summary'] });
-                    });
-                  }
-                }}
-                className={cn(
-                  'w-full text-left px-3 py-2.5 hover:bg-muted/40 transition-colors',
-                  active?.id === c.id && 'bg-muted/60'
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-bold truncate">{c.customer_name || c.phone}</p>
-                  {c.unread_count > 0 && (
-                    <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] text-white">
-                      {c.unread_count}
-                    </span>
-                  )}
-                </div>
-                <p className="font-mono text-[10px] text-muted-foreground">
-                  {c.phone}
-                  {c.latest_order_number ? ` · ${c.latest_order_number}` : ''}
-                </p>
-                <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                  {c.last_message_preview}
-                </p>
-              </button>
-            ))
-          )}
-        </div>
-      </Card>
-
-      {/* Thread */}
-      <Card className="lg:col-span-2 flex flex-col overflow-hidden min-h-[480px]">
-        {!active ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground p-8">
-            {isEn ? 'Select a conversation to view messages.' : 'মেসেজ দেখতে একটি চ্যাট নির্বাচন করুন।'}
-          </div>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-              <div>
-                <p className="text-sm font-bold flex items-center gap-2">
-                  {active.customer_name || active.phone}
-                  {active.opted_out && <Badge variant="warning">{isEn ? 'Opted Out' : 'অপ্ট-আউট'}</Badge>}
-                </p>
-                <p className="font-mono text-xs text-muted-foreground">{active.phone}</p>
-              </div>
-              {active.latest_order_id && (
-                <Link
-                  to={`/orders/${active.latest_order_id}`}
-                  className="text-xs font-semibold text-primary hover:underline"
-                >
-                  {isEn ? `Order ${active.latest_order_number}` : `অর্ডার ${active.latest_order_number}`} →
-                </Link>
-              )}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-muted/20 max-h-[340px]">
-              {messages.map((m) => {
-                const out = m.direction === 'outbound';
-                return (
-                  <div key={m.id} className={cn('flex', out ? 'justify-end' : 'justify-start')}>
-                    <div
-                      className={cn(
-                        'max-w-[82%] rounded-2xl px-3.5 py-2 text-xs space-y-1',
-                        out ? 'bg-emerald-600 text-white' : 'bg-card border border-border'
-                      )}
-                    >
-                      <p className="whitespace-pre-wrap">{m.body}</p>
-                      {m.error_reason && (
-                        <p className="text-[10px] opacity-80 italic">{m.error_reason}</p>
-                      )}
-                      <div className="flex items-center justify-end gap-1 text-[10px] opacity-75">
-                        <span>{formatDateTime(m.created_at)}</span>
-                        {out && m.status === 'queued' && <Clock className="h-3 w-3" />}
-                        {out && (m.status === 'sent' || m.status === 'delivered' || m.status === 'read') && (
-                          <CheckCheck className="h-3 w-3" />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="border-t border-border p-3 space-y-2">
-              <div className="flex flex-wrap gap-1">
-                {QUICK_REPLIES.map((qr) => (
-                  <button
-                    key={qr.label}
-                    type="button"
-                    onClick={() => setDraft(qr.text)}
-                    className="rounded-md border border-border px-2 py-0.5 text-[10px] font-medium hover:bg-muted"
-                  >
-                    {qr.label}
-                  </button>
-                ))}
-              </div>
-              <form
-                className="flex flex-wrap gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!draft.trim()) return;
-                  sendMut.mutate();
-                }}
-              >
-                <select
-                  value={msgType}
-                  onChange={(e) => setMsgType(e.target.value as typeof msgType)}
-                  className="h-9 rounded-md border border-input bg-background px-2 text-xs"
-                >
-                  <option value="text">Text</option>
-                  <option value="image">Image</option>
-                  <option value="document">Document</option>
-                  <option value="location">Location</option>
-                </select>
-                {msgType !== 'text' && (
-                  <Input
-                    value={mediaUrl}
-                    onChange={(e) => setMediaUrl(e.target.value)}
-                    placeholder="Media URL..."
-                    className="w-40"
-                  />
-                )}
-                <Input
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={isEn ? 'Type reply...' : 'উত্তর লিখুন...'}
-                  className="flex-1 min-w-[160px]"
-                />
-                <Button type="submit" size="sm" disabled={sendMut.isPending || !draft.trim()}>
-                  <Send className="h-3.5 w-3.5" /> {isEn ? 'Send' : 'পাঠান'}
-                </Button>
-              </form>
-            </div>
-          </>
-        )}
-      </Card>
     </div>
   );
 }

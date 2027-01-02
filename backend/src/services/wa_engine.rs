@@ -81,6 +81,72 @@ impl WaEngineManager {
         }
     }
 
+    /// Reads identity from live client first, then falls back to the encrypted TiDB device record,
+    /// and persists discovered values into `wa_sessions`.
+    pub async fn sync_identity(
+        &self,
+        pool: &MySqlPool,
+        cfg: &Config,
+    ) -> (bool, Option<String>, Option<String>, Option<String>) {
+        let (running, mut phone, mut name) = self.live_identity().await;
+        let mut device_name: Option<String> = if running {
+            Some("Khandani Business Web".to_string())
+        } else {
+            None
+        };
+
+        if phone.is_none() || name.is_none() {
+            let resolved = resolve_wa_config(pool, cfg).await;
+            let enc_row: Option<(String,)> = sqlx::query_as(
+                "SELECT value_enc FROM wa_kv_store WHERE session_id = ? AND namespace = 'device' LIMIT 1",
+            )
+            .bind(PRIMARY_SESSION_ID)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+
+            if let Some((enc,)) = enc_row {
+                if let Some(plain) = crate::services::whatsapp::open_session_blob(&enc, &resolved.session_key) {
+                    if let Ok(dev) = serde_json::from_str::<whatsapp_rust::wacore::store::Device>(&plain) {
+                        if phone.is_none() {
+                            phone = dev
+                                .pn
+                                .as_ref()
+                                .map(|j| normalize_wa_phone(&j.user))
+                                .filter(|s| !s.is_empty());
+                        }
+                        if name.is_none() && !dev.push_name.trim().is_empty() {
+                            name = Some(dev.push_name.clone());
+                        }
+                        if device_name.is_none() && (dev.pn.is_some() || dev.lid.is_some()) {
+                            device_name = Some("Khandani Business Web".to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        if phone.is_some() || name.is_some() || device_name.is_some() {
+            let _ = sqlx::query(
+                "UPDATE wa_sessions SET \
+                 phone_number = COALESCE(?, phone_number), \
+                 display_name = COALESCE(?, display_name), \
+                 device_name = COALESCE(?, device_name), \
+                 last_seen_at = IF(status = 'connected', NOW(), last_seen_at), \
+                 updated_at = NOW() \
+                 WHERE id = 'primary'",
+            )
+            .bind(phone.as_deref())
+            .bind(name.as_deref())
+            .bind(device_name.as_deref())
+            .execute(pool)
+            .await;
+        }
+
+        (running, phone, name, device_name)
+    }
+
     async fn stop_existing(&self) {
         let existing = self.inner.lock().await.take();
         if let Some(bot) = existing {
@@ -641,7 +707,7 @@ async fn handle_wa_event(
                 "UPDATE wa_sessions SET status = 'connected', \
                  phone_number = COALESCE(?, phone_number), \
                  display_name = COALESCE(?, display_name), \
-                 device_name = 'Khandani Embedded (TiDB)', \
+                 device_name = 'Khandani Business Web', \
                  qr_data = NULL, pairing_code = NULL, last_error = NULL, \
                  last_seen_at = NOW(), updated_at = NOW() WHERE id = 'primary'",
             )

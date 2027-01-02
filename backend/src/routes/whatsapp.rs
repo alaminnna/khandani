@@ -187,7 +187,25 @@ pub async fn get_session(
         })));
     };
 
-    let (engine_running, live_phone, live_name) = state.wa_engine.live_identity().await;
+    let (mut engine_running, mut live_phone, mut live_name) = state.wa_engine.live_identity().await;
+    let mut device_name = s.device_name;
+    if (s.phone_number.is_none() && live_phone.is_none())
+        || (s.display_name.is_none() && live_name.is_none())
+        || device_name.is_none()
+    {
+        let (r, p, n, d) = state.wa_engine.sync_identity(pool, &state.config).await;
+        engine_running = r;
+        if live_phone.is_none() {
+            live_phone = p;
+        }
+        if live_name.is_none() {
+            live_name = n;
+        }
+        if device_name.is_none() {
+            device_name = d;
+        }
+    }
+
     Ok(Json(json!({
         "engine_configured": true,
         "engine_mode": "embedded",
@@ -197,7 +215,7 @@ pub async fn get_session(
         "phone_number": s.phone_number.or(live_phone),
         "display_name": s.display_name.or(live_name),
         "profile_photo_url": s.profile_photo_url,
-        "device_name": s.device_name,
+        "device_name": device_name,
         "battery_pct": s.battery_pct,
         "qr_data": s.qr_data,
         "pairing_code": s.pairing_code,
@@ -342,6 +360,30 @@ pub async fn reconnect_session(
     )
     .await;
     Ok(Json(json!({ "ok": true, "mode": "qr_pairing", "qr_data": qr_svg, "status": "qr_ready" })))
+}
+
+pub async fn sync_session(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_admin(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let (running, phone, name, device_name) = state.wa_engine.sync_identity(pool, &state.config).await;
+    write_wa_audit(
+        pool,
+        &claims,
+        "wa_sync_identity",
+        "whatsapp/session",
+        json!({ "running": running, "has_phone": phone.is_some() }),
+    )
+    .await;
+    Ok(Json(json!({
+        "ok": true,
+        "engine_running": running,
+        "phone_number": phone,
+        "display_name": name,
+        "device_name": device_name,
+    })))
 }
 
 pub async fn logout_session(
