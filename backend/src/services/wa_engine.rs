@@ -66,6 +66,21 @@ impl WaEngineManager {
         self.inner.lock().await.is_some()
     }
 
+    /// Returns live `(has_client, phone_number, push_name)` from the running in-process client.
+    pub async fn live_identity(&self) -> (bool, Option<String>, Option<String>) {
+        let inner = self.inner.lock().await;
+        if let Some(bot) = inner.as_ref() {
+            let pn = bot.client.pn().map(|j| normalize_wa_phone(&j.user));
+            let name = {
+                let n = bot.client.push_name();
+                if n.trim().is_empty() { None } else { Some(n) }
+            };
+            (true, pn.filter(|s| !s.is_empty()), name)
+        } else {
+            (false, None, None)
+        }
+    }
+
     async fn stop_existing(&self) {
         let existing = self.inner.lock().await.take();
         if let Some(bot) = existing {
@@ -95,13 +110,14 @@ impl WaEngineManager {
 
     /// Automatically restores a previously paired WhatsApp session from TiDB on backend boot/wake.
     /// Acquires the distributed `wa_instance_lock` so two backend instances never collide on one session.
-    pub async fn try_auto_restore_on_boot(self: Arc<Self>, pool: MySqlPool, cfg: Config) {
+    /// Returns `true` if a saved device existed and restore was started.
+    pub async fn try_auto_restore_on_boot(self: Arc<Self>, pool: MySqlPool, cfg: Config) -> bool {
         if !TiDbWaBackend::try_acquire_lock(&pool, PRIMARY_SESSION_ID, &cfg.instance_id).await {
             info!(
                 "WhatsApp session lock held by another instance; skipping auto-restore on [{}]",
                 cfg.instance_id
             );
-            return;
+            return false;
         }
 
         let resolved = resolve_wa_config(&pool, &cfg).await;
@@ -117,16 +133,17 @@ impl WaEngineManager {
                 warn!("Failed to load WhatsApp session from TiDB: {e}");
                 Self::mark_session_error(&pool, &format!("TiDB session load failed: {e}")).await;
                 TiDbWaBackend::release_lock(&pool, PRIMARY_SESSION_ID, &cfg.instance_id).await;
-                return;
+                return false;
             }
         };
 
         if !has_device {
             info!("No paired WhatsApp device found in TiDB; awaiting QR scan.");
             TiDbWaBackend::release_lock(&pool, PRIMARY_SESSION_ID, &cfg.instance_id).await;
-            return;
+            return false;
         }
 
+        self.stop_existing().await;
         info!(
             "Restoring paired WhatsApp session from TiDB on instance [{}] (no QR required)...",
             cfg.instance_id
@@ -169,7 +186,7 @@ impl WaEngineManager {
                 warn!("Failed to restore WhatsApp bot from TiDB: {e}");
                 Self::mark_session_error(&pool, &format!("Auto-restore failed: {e}")).await;
                 TiDbWaBackend::release_lock(&pool, PRIMARY_SESSION_ID, &cfg.instance_id).await;
-                return;
+                return false;
             }
         };
 
@@ -181,6 +198,25 @@ impl WaEngineManager {
             client,
             lock_task,
         });
+        true
+    }
+
+    /// Reconnects using the saved TiDB session without destroying it with a new QR.
+    /// Returns `Ok(true)` if a saved device was found and reconnection started,
+    /// `Ok(false)` if no saved device exists (caller should generate a QR).
+    pub async fn reconnect_saved_session(self: &Arc<Self>, pool: MySqlPool, cfg: &Config) -> bool {
+        let has_saved: Option<(i64,)> = sqlx::query_as(
+            "SELECT COUNT(*) FROM wa_kv_store WHERE session_id = ? AND namespace = 'device'",
+        )
+        .bind(PRIMARY_SESSION_ID)
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
+        if has_saved.map(|(c,)| c).unwrap_or(0) == 0 {
+            return false;
+        }
+        self.clone().try_auto_restore_on_boot(pool, cfg.clone()).await
     }
 
     /// Graceful shutdown hook: stops bot cleanly and releases TiDB instance lock.
@@ -216,10 +252,7 @@ impl WaEngineManager {
             resolved.session_key,
         )
         .await
-        .map_err(|e| {
-            let msg = format!("Failed to open TiDB WhatsApp store: {e}");
-            msg
-        })?;
+        .map_err(|e| format!("Failed to open TiDB WhatsApp store: {e}"))?;
 
         let qr_notify = self.qr_notify.clone();
         let latest_qr = self.latest_qr.clone();
@@ -396,7 +429,7 @@ impl WaEngineManager {
         TiDbWaBackend::release_lock(pool, PRIMARY_SESSION_ID, instance_id).await;
         let _ = sqlx::query(
             "UPDATE wa_sessions SET status = 'logged_out', phone_number = NULL, display_name = NULL, \
-             qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
+             device_name = NULL, qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
         )
         .execute(pool)
         .await;
@@ -427,26 +460,78 @@ impl WaEngineManager {
         Ok(res.message_id.to_string())
     }
 
+    /// Dispatches a single queued `wa_messages` row immediately via the embedded engine.
+    pub async fn dispatch_message_by_id(&self, pool: &MySqlPool, msg_id: &str) {
+        let row: Option<(String, String, i32, i32)> = sqlx::query_as(
+            "SELECT phone, body, attempts, max_attempts FROM wa_messages \
+             WHERE id = ? AND direction = 'outbound' AND status = 'queued' LIMIT 1",
+        )
+        .bind(msg_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        let Some((phone, body, attempts, max_attempts)) = row else {
+            return;
+        };
+        match self.send_text(&phone, &body).await {
+            Ok(wa_msg_id) => {
+                let _ = sqlx::query(
+                    "UPDATE wa_messages SET status = 'sent', wa_message_id = ?, attempts = attempts + 1, \
+                     error_reason = NULL, updated_at = NOW() WHERE id = ?",
+                )
+                .bind(&wa_msg_id)
+                .bind(msg_id)
+                .execute(pool)
+                .await;
+            }
+            Err(err) => {
+                let next_attempts = attempts + 1;
+                let max_a = max_attempts.max(1);
+                let next_status = if next_attempts >= max_a { "failed" } else { "queued" };
+                let _ = sqlx::query(
+                    "UPDATE wa_messages SET status = ?, attempts = ?, error_reason = ?, \
+                     next_retry_at = DATE_ADD(NOW(), INTERVAL 2 MINUTE), updated_at = NOW() WHERE id = ?",
+                )
+                .bind(next_status)
+                .bind(next_attempts)
+                .bind(&err)
+                .bind(msg_id)
+                .execute(pool)
+                .await;
+            }
+        }
+    }
+
     /// Flushes queued outbound messages after reconnect or boot restore.
+    /// Uses the real `wa_messages` schema columns (`attempts`, `max_attempts`, `updated_at`).
     pub async fn flush_queued_messages(&self, pool: &MySqlPool) {
-        let rows: Vec<(String, String, String, i32)> = sqlx::query_as(
-            "SELECT id, phone, body, retry_count FROM wa_messages \
+        let rows: Vec<(String, String, String, i32, i32)> = match sqlx::query_as(
+            "SELECT id, phone, body, attempts, max_attempts FROM wa_messages \
              WHERE direction = 'outbound' AND status = 'queued' \
+               AND (next_retry_at IS NULL OR next_retry_at <= NOW()) \
              ORDER BY created_at ASC LIMIT 25",
         )
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        {
+            Ok(r) => r,
+            Err(e) => {
+                warn!("Failed to fetch queued WhatsApp messages: {e}");
+                return;
+            }
+        };
 
         if rows.is_empty() {
             return;
         }
         info!("Flushing {} queued WhatsApp message(s)...", rows.len());
-        for (id, phone, body, retry_count) in rows {
+        for (id, phone, body, attempts, max_attempts) in rows {
             match self.send_text(&phone, &body).await {
                 Ok(wa_msg_id) => {
                     let _ = sqlx::query(
-                        "UPDATE wa_messages SET status = 'sent', wa_message_id = ?, error_reason = NULL, sent_at = NOW() WHERE id = ?",
+                        "UPDATE wa_messages SET status = 'sent', wa_message_id = ?, attempts = attempts + 1, \
+                         error_reason = NULL, updated_at = NOW() WHERE id = ?",
                     )
                     .bind(&wa_msg_id)
                     .bind(&id)
@@ -454,13 +539,15 @@ impl WaEngineManager {
                     .await;
                 }
                 Err(err) => {
-                    let next_retry = retry_count + 1;
-                    let next_status = if next_retry >= 3 { "failed" } else { "queued" };
+                    let next_attempts = attempts + 1;
+                    let max_a = max_attempts.max(1);
+                    let next_status = if next_attempts >= max_a { "failed" } else { "queued" };
                     let _ = sqlx::query(
-                        "UPDATE wa_messages SET status = ?, retry_count = ?, error_reason = ? WHERE id = ?",
+                        "UPDATE wa_messages SET status = ?, attempts = ?, error_reason = ?, \
+                         next_retry_at = DATE_ADD(NOW(), INTERVAL 2 MINUTE), updated_at = NOW() WHERE id = ?",
                     )
                     .bind(next_status)
-                    .bind(next_retry)
+                    .bind(next_attempts)
                     .bind(&err)
                     .bind(&id)
                     .execute(pool)
@@ -482,6 +569,37 @@ pub fn qr_to_svg_data_url(raw_qr: &str) -> Option<String> {
         .build();
     let b64 = base64::engine::general_purpose::STANDARD.encode(svg_str.as_bytes());
     Some(format!("data:image/svg+xml;base64,{b64}"))
+}
+
+/// Resolves a sender JID (possibly `@lid`) to a normalized Bangladesh/international phone number.
+async fn resolve_sender_phone(
+    client: &Client,
+    sender: &Jid,
+    sender_alt: Option<&Jid>,
+) -> String {
+    if sender.server.is_pn_family() {
+        let p = normalize_wa_phone(&sender.user);
+        if !p.is_empty() {
+            return p;
+        }
+    }
+    if let Some(alt) = sender_alt {
+        if alt.server.is_pn_family() {
+            let p = normalize_wa_phone(&alt.user);
+            if !p.is_empty() {
+                return p;
+            }
+        }
+    }
+    if sender.server.is_lid_family() {
+        if let Ok(Some(entry)) = client.get_lid_pn_entry(sender).await {
+            let p = normalize_wa_phone(&entry.phone_number);
+            if !p.is_empty() {
+                return p;
+            }
+        }
+    }
+    normalize_wa_phone(&sender.user)
 }
 
 async fn handle_wa_event(
@@ -514,11 +632,27 @@ async fn handle_wa_event(
             }
         }
         Event::Connected(_) => {
+            let phone_number = client.pn().map(|j| normalize_wa_phone(&j.user)).filter(|s| !s.is_empty());
+            let push_name = {
+                let n = client.push_name();
+                if n.trim().is_empty() { None } else { Some(n) }
+            };
             let _ = sqlx::query(
-                "UPDATE wa_sessions SET status = 'connected', qr_data = NULL, pairing_code = NULL, last_error = NULL, last_seen_at = NOW(), updated_at = NOW() WHERE id = 'primary'",
+                "UPDATE wa_sessions SET status = 'connected', \
+                 phone_number = COALESCE(?, phone_number), \
+                 display_name = COALESCE(?, display_name), \
+                 device_name = 'Khandani Embedded (TiDB)', \
+                 qr_data = NULL, pairing_code = NULL, last_error = NULL, \
+                 last_seen_at = NOW(), updated_at = NOW() WHERE id = 'primary'",
             )
+            .bind(phone_number.as_deref())
+            .bind(push_name.as_deref())
             .execute(&pool)
             .await;
+            info!(
+                "WhatsApp connected (phone: {:?}, display_name: {:?})",
+                phone_number, push_name
+            );
             if let Some(engine) = engine_for_flush {
                 let pool_flush = pool.clone();
                 tokio::spawn(async move {
@@ -537,7 +671,8 @@ async fn handle_wa_event(
         Event::LoggedOut(_) => {
             TiDbWaBackend::clear_session_in_tidb(&pool, PRIMARY_SESSION_ID).await;
             let _ = sqlx::query(
-                "UPDATE wa_sessions SET status = 'logged_out', phone_number = NULL, display_name = NULL, qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
+                "UPDATE wa_sessions SET status = 'logged_out', phone_number = NULL, display_name = NULL, \
+                 device_name = NULL, qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
             )
             .execute(&pool)
             .await;
@@ -554,8 +689,12 @@ async fn handle_wa_event(
                 if text.is_empty() {
                     continue;
                 }
-                let from_raw = msg.info.source.sender.user.to_string();
-                let from_norm = normalize_wa_phone(&from_raw);
+                let from_norm = resolve_sender_phone(
+                    &client,
+                    &msg.info.source.sender,
+                    msg.info.source.sender_alt.as_ref(),
+                )
+                .await;
                 if from_norm.is_empty() {
                     continue;
                 }

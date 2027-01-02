@@ -119,6 +119,10 @@ pub async fn get_summary(
         automation_paused,
     });
 
+    let (_has_client, live_phone, live_name) = state.wa_engine.live_identity().await;
+    let phone_number = phone_number.or(live_phone);
+    let display_name = display_name.or(live_name);
+
     Ok(Json(json!({
         "engine_configured": true,
         "engine_mode": "embedded",
@@ -183,13 +187,15 @@ pub async fn get_session(
         })));
     };
 
+    let (engine_running, live_phone, live_name) = state.wa_engine.live_identity().await;
     Ok(Json(json!({
         "engine_configured": true,
         "engine_mode": "embedded",
+        "engine_running": engine_running,
         "session_store": "tidb",
         "status": s.status,
-        "phone_number": s.phone_number,
-        "display_name": s.display_name,
+        "phone_number": s.phone_number.or(live_phone),
+        "display_name": s.display_name.or(live_name),
         "profile_photo_url": s.profile_photo_url,
         "device_name": s.device_name,
         "battery_pct": s.battery_pct,
@@ -298,6 +304,25 @@ pub async fn reconnect_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    if state
+        .wa_engine
+        .reconnect_saved_session(pool.clone(), &state.config)
+        .await
+    {
+        write_wa_audit(
+            pool,
+            &claims,
+            "wa_reconnect",
+            "whatsapp/session",
+            json!({ "mode": "tidb_restore" }),
+        )
+        .await;
+        return Ok(Json(json!({
+            "ok": true,
+            "mode": "tidb_restore",
+            "status": "connecting",
+        })));
+    }
     let qr_svg = state
         .wa_engine
         .start_qr_pairing(pool.clone(), &state.config)
@@ -308,8 +333,15 @@ pub async fn reconnect_session(
                 Json(json!({ "error": { "code": "WA_RECONNECT_ERROR", "message": msg } })),
             )
         })?;
-    write_wa_audit(pool, &claims, "wa_reconnect", "whatsapp/session", json!({})).await;
-    Ok(Json(json!({ "ok": true, "qr_data": qr_svg, "status": "qr_ready" })))
+    write_wa_audit(
+        pool,
+        &claims,
+        "wa_reconnect",
+        "whatsapp/session",
+        json!({ "mode": "qr_pairing" }),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true, "mode": "qr_pairing", "qr_data": qr_svg, "status": "qr_ready" })))
 }
 
 pub async fn logout_session(

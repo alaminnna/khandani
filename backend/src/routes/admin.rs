@@ -2087,6 +2087,14 @@ pub async fn confirm_order(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM orders WHERE id = ? OR order_number = ? LIMIT 1")
+            .bind(&id)
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .map_err(db_err)?;
+    let order_id = row.map(|(i,)| i).unwrap_or_else(|| id.clone());
     sqlx::query("UPDATE orders SET status = 'confirmed' WHERE id = ? OR order_number = ?")
         .bind(&id)
         .bind(&id)
@@ -2094,6 +2102,24 @@ pub async fn confirm_order(
         .await
         .map_err(db_err)?;
     write_audit(pool, &claims, "confirm", &format!("orders/{id}"), json!({})).await;
+    {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
+        let wa_oid = order_id;
+        let wa_actor = claims.email.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                "confirmed",
+                &wa_actor,
+            )
+            .await;
+        });
+    }
     Ok(Json(json!({ "id": id, "status": "confirmed" })))
 }
 
@@ -2178,10 +2204,19 @@ pub async fn cancel_order(
     {
         let wa_pool = pool.clone();
         let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
         let wa_oid = _oid.clone();
         let wa_actor = claims.email.clone();
         tokio::spawn(async move {
-            crate::services::whatsapp::enqueue_order_event(&wa_pool, &wa_cfg, &wa_oid, "cancelled", &wa_actor).await;
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                "cancelled",
+                &wa_actor,
+            )
+            .await;
         });
     }
     Ok(Json(json!({ "id": id, "status": "cancelled", "stock_restored": stock_restored })))
@@ -2218,11 +2253,20 @@ pub async fn set_order_status(
     if st != "pending" {
         let wa_pool = pool.clone();
         let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
         let wa_oid = _oid.clone();
         let wa_ev = st.clone();
         let wa_actor = claims.email.clone();
         tokio::spawn(async move {
-            crate::services::whatsapp::enqueue_order_event(&wa_pool, &wa_cfg, &wa_oid, &wa_ev, &wa_actor).await;
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                &wa_ev,
+                &wa_actor,
+            )
+            .await;
         });
     }
     Ok(Json(json!({ "id": id, "status": st, "stock_restored": stock_restored })))
@@ -2502,6 +2546,30 @@ pub async fn create_admin_order(
     )
     .await;
 
+    {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
+        let wa_oid = order_id.clone();
+        let wa_ev = if status_clean == "confirmed" {
+            "confirmed"
+        } else {
+            "placed"
+        };
+        let wa_actor = claims.email.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                wa_ev,
+                &wa_actor,
+            )
+            .await;
+        });
+    }
+
     Ok(Json(json!({
         "id": order_id,
         "order_number": order_number,
@@ -2702,6 +2770,24 @@ pub async fn refund_order(
     tx.commit().await.map_err(db_err)?;
     if should_restock {
         state.invalidate_bootstrap_cache().await;
+    }
+    {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
+        let wa_oid = oid.clone();
+        let wa_actor = claims.email.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                "refund",
+                &wa_actor,
+            )
+            .await;
+        });
     }
 
     write_audit(

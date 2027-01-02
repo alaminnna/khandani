@@ -47,9 +47,72 @@ interface RequestOptions {
   silent?: boolean;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+let refreshInFlight: Promise<string | null> | null = null;
+
+function parseJwtExp(token: string): number | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload?.exp === 'number' ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+async function tryRefreshToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  const store = useAuthStore.getState();
+  if (!store.token || !store.user || USE_MOCKS) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${BASE_URL}/admin/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${store.token}`,
+        },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => null)) as { token?: string } | null;
+      if (data?.token && store.user) {
+        useAuthStore.getState().login(data.token, store.user);
+        return data.token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function request<T>(
+  path: string,
+  options: RequestOptions = {},
+  isRetry = false
+): Promise<T> {
   const method = options.method ?? 'GET';
-  const token = useAuthStore.getState().token;
+  let token = useAuthStore.getState().token;
+
+  // Proactively rotate JWT in the background when < 6h remains so active owners never get logged out
+  if (
+    token &&
+    !isRetry &&
+    path !== '/admin/login' &&
+    path !== '/admin/auth/refresh' &&
+    !USE_MOCKS
+  ) {
+    const exp = parseJwtExp(token);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (exp && exp - nowSec > 0 && exp - nowSec < 6 * 3600) {
+      void tryRefreshToken();
+    }
+  }
 
   try {
     if (USE_MOCKS) {
@@ -68,7 +131,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
 
-    if (res.status === 401 && path !== '/admin/login') {
+    if (res.status === 401 && path !== '/admin/login' && path !== '/admin/auth/refresh') {
+      if (!isRetry && token) {
+        const refreshed = await tryRefreshToken();
+        if (refreshed) {
+          return request<T>(path, options, true);
+        }
+      }
       // Do NOT auto-logout immediately and destroy page/drafts.
       // Open in-place re-login modal so the user can refresh their token and resume.
       const store = useAuthStore.getState();
@@ -93,7 +162,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       typeof err === 'object' && err !== null && 'status' in err
         ? (err as { status: number }).status
         : 0;
-    if (status === 401 && path !== '/admin/login') {
+    if (status === 401 && path !== '/admin/login' && path !== '/admin/auth/refresh') {
       const store = useAuthStore.getState();
       if (!store.sessionExpired) {
         store.setSessionExpired(true);

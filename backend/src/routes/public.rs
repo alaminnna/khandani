@@ -1014,6 +1014,25 @@ pub async fn create_order(
         (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiErrorBody { error: ApiErrorInner { code: "DB_ERROR", message: e.to_string() } }))
     })?;
 
+    // Idempotent WhatsApp transactional outbox notification (order placed)
+    {
+        let wa_pool = pool.clone();
+        let wa_cfg = state.config.clone();
+        let wa_engine = state.wa_engine.clone();
+        let wa_oid = order_id.clone();
+        tokio::spawn(async move {
+            crate::services::whatsapp::enqueue_and_dispatch_order_event(
+                &wa_pool,
+                &wa_cfg,
+                &wa_engine,
+                &wa_oid,
+                "placed",
+                "storefront",
+            )
+            .await;
+        });
+    }
+
     state.invalidate_bootstrap_cache().await;
 
     Ok(Json(json!({

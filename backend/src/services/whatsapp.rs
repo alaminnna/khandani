@@ -745,14 +745,15 @@ pub async fn build_order_template_vars(pool: &MySqlPool, order_id: &str) -> Opti
     Some((order_number, normalize_wa_phone(&phone), vars))
 }
 
-/// Enqueue an idempotent automated order notification. Never panics or blocks order flow.
+/// Enqueue an idempotent automated order notification. Returns the new `wa_messages.id` if created.
+/// Never panics or blocks order flow.
 pub async fn enqueue_order_event(
     pool: &MySqlPool,
     cfg: &Config,
     order_id: &str,
     event_key: &str,
     actor: &str,
-) {
+) -> Option<String> {
     let idemp = format!("order:{order_id}:{event_key}");
     let exists: Option<(String,)> =
         sqlx::query_as("SELECT id FROM wa_messages WHERE idempotency_key = ? LIMIT 1")
@@ -762,7 +763,7 @@ pub async fn enqueue_order_event(
             .ok()
             .flatten();
     if exists.is_some() {
-        return;
+        return None;
     }
 
     let tpl: Option<(bool, i32, bool, String, String, Option<String>, Option<String>)> = sqlx::query_as(
@@ -777,17 +778,17 @@ pub async fn enqueue_order_event(
     .flatten();
 
     let Some((enabled, delay_minutes, allow_after_opt_out, body_bn, _body_en, variants_bn_raw, _variants_en_raw)) = tpl else {
-        return;
+        return None;
     };
     if !enabled {
-        return;
+        return None;
     }
 
     let Some((order_number, phone_norm, vars)) = build_order_template_vars(pool, order_id).await else {
-        return;
+        return None;
     };
     if phone_norm.is_empty() {
-        return;
+        return None;
     }
 
     let suppressed: Option<(String,)> =
@@ -847,8 +848,28 @@ pub async fn enqueue_order_event(
     .execute(pool)
     .await;
 
-    if !is_suppressed && delay_minutes <= 0 && !cfg.wa_engine_url.is_empty() {
-        let _ = dispatch_message_to_engine(pool, cfg, &msg_id).await;
+    if !is_suppressed && delay_minutes <= 0 {
+        if !cfg.wa_engine_url.is_empty() {
+            let _ = dispatch_message_to_engine(pool, cfg, &msg_id).await;
+            return None;
+        }
+        return Some(msg_id);
+    }
+    None
+}
+
+/// Enqueues an idempotent order notification row in TiDB and immediately attempts delivery
+/// through the embedded `oxidezap/whatsapp-rust` engine when connected.
+pub async fn enqueue_and_dispatch_order_event(
+    pool: &MySqlPool,
+    cfg: &Config,
+    wa_engine: &crate::services::wa_engine::WaEngineManager,
+    order_id: &str,
+    event_key: &str,
+    actor: &str,
+) {
+    if let Some(msg_id) = enqueue_order_event(pool, cfg, order_id, event_key, actor).await {
+        wa_engine.dispatch_message_by_id(pool, &msg_id).await;
     }
 }
 
