@@ -10,6 +10,7 @@ import {
   Loader2,
   LogOut,
   MessageSquare,
+  MoreVertical,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -28,7 +29,7 @@ import { Badge, Card, Input, Label, Modal, Skeleton, Textarea } from '@/componen
 import { WhatsAppInbox } from '@/components/whatsapp/WhatsAppInbox';
 
 type TabKey = 'connection' | 'inbox' | 'templates' | 'rules' | 'queue' | 'health';
-const VALID_TABS: TabKey[] = ['connection', 'inbox', 'templates', 'rules', 'queue', 'health'];
+const VALID_TABS: TabKey[] = ['inbox', 'connection', 'templates', 'rules', 'queue', 'health'];
 
 const VAR_CHIPS = [
   '{name}',
@@ -50,12 +51,16 @@ export default function WhatsAppPage() {
   const token = useAuthStore((s) => s.token);
   const [searchParams, setSearchParams] = useSearchParams();
   const urlTab = searchParams.get('tab') as TabKey | null;
-  const tab: TabKey = urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'connection';
+  const tab: TabKey = urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'inbox';
   const [liveState, setLiveState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(Boolean(searchParams.get('chat')));
 
   const setTab = (next: TabKey) => {
+    setMenuOpen(false);
     const params = new URLSearchParams(searchParams);
     params.set('tab', next);
+    if (next !== 'inbox') params.delete('chat');
     setSearchParams(params, { replace: true });
   };
 
@@ -118,12 +123,12 @@ export default function WhatsAppPage() {
   }, [token, qc]);
 
   const tabs: Array<{ key: TabKey; en: string; bn: string; icon: typeof Wifi }> = [
+    { key: 'inbox', en: 'Inbox', bn: 'ইনবক্স', icon: MessageSquare },
     { key: 'connection', en: 'Connection', bn: 'কানেকশন', icon: Wifi },
-    { key: 'inbox', en: 'Inbox / Chats', bn: 'ইনবক্স / চ্যাট', icon: MessageSquare },
     { key: 'templates', en: 'Templates', bn: 'টেমপ্লেট', icon: FileText },
-    { key: 'rules', en: 'Automation Rules', bn: 'অটোমেশন রুলস', icon: Sliders },
-    { key: 'queue', en: 'Message Log / Queue', bn: 'মেসেজ কিউ / লগ', icon: ListChecks },
-    { key: 'health', en: 'Safety / Health', bn: 'নিরাপত্তা ও স্বাস্থ্য', icon: ShieldCheck },
+    { key: 'rules', en: 'Automation', bn: 'অটোমেশন', icon: Sliders },
+    { key: 'queue', en: 'Queue / Log', bn: 'কিউ / লগ', icon: ListChecks },
+    { key: 'health', en: 'Safety', bn: 'নিরাপত্তা', icon: ShieldCheck },
   ];
 
   const { data: summary } = useQuery({
@@ -132,24 +137,32 @@ export default function WhatsAppPage() {
     refetchInterval: 30_000,
   });
 
+  const activeTabMeta = tabs.find((t) => t.key === tab) || tabs[0];
+  const hideChromeOnMobileThread = tab === 'inbox' && mobileThreadOpen;
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <MessageSquare className="h-6 w-6 text-[#0d4a36] dark:text-emerald-400" />
-            {isEn ? 'WhatsApp Operations' : 'হোয়াটসঅ্যাপ অপারেশনস'}
+    <div className="space-y-3">
+      {/* Compact single-row header — hidden on phone when inside an open chat thread */}
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 min-h-[44px]',
+          hideChromeOnMobileThread && 'hidden lg:flex'
+        )}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <MessageSquare className="h-5 w-5 shrink-0 text-[#0d4a36] dark:text-emerald-400" />
+          <h1 className="text-lg sm:text-xl font-bold truncate">
+            {isEn ? 'WhatsApp' : 'হোয়াটসঅ্যাপ'}
+            <span className="lg:hidden text-xs font-medium text-muted-foreground ml-1.5">
+              · {isEn ? activeTabMeta.en : activeTabMeta.bn}
+            </span>
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {isEn
-              ? 'Khandani Business WhatsApp · Encrypted session · Anti-ban pacing'
-              : 'খানদানী বিজনেস হোয়াটসঅ্যাপ · এনক্রিপ্টেড সেশন · অ্যান্টি-ব্যান সুরক্ষা'}
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex items-center gap-1.5 shrink-0">
           <span
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',
+              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
               liveState === 'live'
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
@@ -157,64 +170,101 @@ export default function WhatsAppPage() {
           >
             <span
               className={cn(
-                'h-2 w-2 rounded-full',
-                liveState === 'live' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                'h-1.5 w-1.5 rounded-full',
+                liveState === 'live' ? 'bg-emerald-500 motion-safe:animate-pulse' : 'bg-amber-500'
               )}
             />
-            {liveState === 'live'
-              ? isEn
-                ? 'Live'
-                : 'লাইভ'
-              : isEn
-              ? 'Reconnecting…'
-              : 'পুনঃসংযোগ…'}
+            {liveState === 'live' ? (isEn ? 'Live' : 'লাইভ') : isEn ? 'Sync' : 'সিঙ্ক'}
           </span>
-          <Badge variant={summary?.status === 'connected' ? 'success' : 'warning'}>
+
+          <button
+            type="button"
+            onClick={() => setTab('connection')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold border transition-colors',
+              summary?.status === 'connected'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+            )}
+          >
             {summary?.status === 'connected'
               ? isEn
                 ? 'Connected'
                 : 'সংযুক্ত'
               : isEn
-              ? 'Disconnected'
+              ? 'Offline'
               : 'বিচ্ছিন্ন'}
-          </Badge>
-          {summary && (
-            <Badge
-              variant={
-                summary.risk_level === 'green'
-                  ? 'success'
-                  : summary.risk_level === 'yellow'
-                  ? 'warning'
-                  : 'danger'
-              }
+          </button>
+
+          {/* Phone overflow menu for all 6 sections (replaces tall 2-row wrapping tabs) */}
+          <div className="relative lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label={isEn ? 'WhatsApp sections' : 'হোয়াটসঅ্যাপ মেনু'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card hover:bg-muted transition-colors"
             >
-              {isEn ? `Risk: ${summary.risk_level.toUpperCase()}` : `ঝুঁকি: ${summary.risk_level}`}
-            </Badge>
-          )}
+              <MoreVertical className="h-4 w-4" />
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                <div className="absolute right-0 top-10 z-50 w-52 rounded-xl border border-border bg-card p-1.5 shadow-xl motion-safe:transition-all">
+                  {tabs.map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => setTab(t.key)}
+                        className={cn(
+                          'w-full flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors',
+                          tab === t.key
+                            ? 'bg-[#0d4a36] text-[#faf7f0]'
+                            : 'hover:bg-muted text-foreground'
+                        )}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Icon className="h-3.5 w-3.5" />
+                          {isEn ? t.en : t.bn}
+                        </span>
+                        {t.key === 'inbox' && (summary?.unread ?? 0) > 0 && (
+                          <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] text-white">
+                            {summary?.unread}
+                          </span>
+                        )}
+                        {t.key === 'queue' && (summary?.queued ?? 0) > 0 && (
+                          <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] text-white">
+                            {summary?.queued}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Disconnected / Queue Protection Notice */}
-      {summary && summary.status !== 'connected' && (
-        <Card className="border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-          <div className="text-xs space-y-1">
-            <p className="font-bold text-foreground">
-              {isEn
-                ? 'WhatsApp Not Connected — Messages Queued Safely'
-                : 'হোয়াটসঅ্যাপ সংযুক্ত নয় — মেসেজ নিরাপদে কিউতে আছে'}
-            </p>
-            <p className="text-muted-foreground">
-              {isEn
-                ? 'Scan the QR code below or use Reconnect to restore your paired device. Queued messages will send automatically once connected.'
-                : 'নিচে QR স্ক্যান করুন অথবা পুনরায় সংযোগ দিন। সংযুক্ত হলেই কিউতে থাকা মেসেজ স্বয়ংক্রিয়ভাবে পাঠানো হবে।'}
-            </p>
-          </div>
+      {/* Disconnected banner only on Connection tab (compact pill on Inbox) */}
+      {tab !== 'inbox' && summary && summary.status !== 'connected' && (
+        <Card className="border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5">
+          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <p className="text-xs text-muted-foreground">
+            <strong className="text-foreground">
+              {isEn ? 'Not Connected — Messages Queued Safely. ' : 'সংযুক্ত নয় — মেসেজ কিউতে আছে। '}
+            </strong>
+            {isEn
+              ? 'Scan the QR code or press Reconnect to restore your paired device.'
+              : 'QR স্ক্যান করুন অথবা পুনরায় সংযোগ দিন।'}
+          </p>
         </Card>
       )}
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
+      {/* Desktop single-row non-wrapping tabs */}
+      <div className="hidden lg:flex items-center gap-1.5 overflow-x-auto border-b border-border pb-2">
         {tabs.map((t) => {
           const Icon = t.icon;
           return (
@@ -223,9 +273,9 @@ export default function WhatsAppPage() {
               type="button"
               onClick={() => setTab(t.key)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors',
+                'shrink-0 inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all duration-150',
                 tab === t.key
-                  ? 'border-[#0d4a36] bg-[#0d4a36] text-[#faf7f0] dark:border-emerald-600 dark:bg-emerald-700'
+                  ? 'border-[#0d4a36] bg-[#0d4a36] text-[#faf7f0] shadow-sm dark:border-emerald-600 dark:bg-emerald-700'
                   : 'border-border bg-card hover:bg-muted'
               )}
             >
@@ -246,6 +296,9 @@ export default function WhatsAppPage() {
         })}
       </div>
 
+      {tab === 'inbox' && (
+        <WhatsAppInbox isEn={isEn} onMobileThreadChange={setMobileThreadOpen} />
+      )}
       {tab === 'connection' && (
         <ConnectionTab
           isEn={isEn}
@@ -253,7 +306,6 @@ export default function WhatsAppPage() {
           onRefresh={() => qc.invalidateQueries({ queryKey: ['wa-summary'] })}
         />
       )}
-      {tab === 'inbox' && <WhatsAppInbox isEn={isEn} />}
       {tab === 'templates' && <TemplatesTab isEn={isEn} />}
       {tab === 'rules' && <RulesTab isEn={isEn} />}
       {tab === 'queue' && <QueueTab isEn={isEn} />}

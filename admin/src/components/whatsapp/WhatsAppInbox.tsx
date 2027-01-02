@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowLeft,
   Bot,
   Check,
@@ -161,7 +162,13 @@ function formatCount(n: number, isEn: boolean): string {
   return n.toLocaleString(isEn ? 'en-US' : 'bn-BD');
 }
 
-export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
+export function WhatsAppInbox({
+  isEn,
+  onMobileThreadChange,
+}: {
+  isEn: boolean;
+  onMobileThreadChange?: (open: boolean) => void;
+}) {
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -176,6 +183,10 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
   };
   const [mobileView, setMobileView] = useState<'list' | 'thread'>(activeId ? 'thread' : 'list');
   const [infoOpen, setInfoOpen] = useState(false);
+
+  useEffect(() => {
+    onMobileThreadChange?.(mobileView === 'thread');
+  }, [mobileView, onMobileThreadChange]);
 
   // Per-thread isolated drafts so switching conversations never leaks text
   const [draftsByConv, setDraftsByConv] = useState<Record<string, string>>({});
@@ -199,8 +210,18 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
   const [isDragging, setIsDragging] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState(false);
+  const [showJumpPill, setShowJumpPill] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [draft]);
 
   useEffect(() => {
     if (!lightboxUrl) return;
@@ -423,8 +444,19 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
       : 'গ্রাহক';
 
   return (
-    <Card className="overflow-hidden border-[#ded6c5] dark:border-[#24342c] shadow-sm">
-      <div className="grid min-h-[640px] lg:h-[72vh] grid-cols-1 lg:grid-cols-[310px_1fr] xl:grid-cols-[310px_1fr_300px]">
+    <Card
+      className={cn(
+        'overflow-hidden border-[#ded6c5] dark:border-[#24342c] shadow-sm transition-all',
+        mobileView === 'thread' &&
+          'fixed inset-0 z-40 rounded-none border-0 h-[100dvh] lg:static lg:z-auto lg:rounded-2xl lg:border lg:h-[calc(100dvh-10rem)]'
+      )}
+    >
+      <div
+        className={cn(
+          'grid grid-cols-1 lg:grid-cols-[310px_1fr] xl:grid-cols-[310px_1fr_300px]',
+          mobileView === 'thread' ? 'h-full' : 'h-[calc(100dvh-11rem)] min-h-[480px] lg:h-[calc(100dvh-10rem)]'
+        )}
+      >
         {/* ================= LEFT PANE: CHAT LIST ================= */}
         <aside
           className={cn(
@@ -565,7 +597,16 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
 
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[11px] text-muted-foreground truncate">
-                          {c.last_message_preview || (isEn ? 'No messages yet' : 'মেসেজ নেই')}
+                          {draftsByConv[c.id]?.trim() ? (
+                            <>
+                              <span className="font-bold text-amber-700 dark:text-amber-400">
+                                {isEn ? 'Draft: ' : 'খসড়া: '}
+                              </span>
+                              {draftsByConv[c.id].trim()}
+                            </>
+                          ) : (
+                            c.last_message_preview || (isEn ? 'No messages yet' : 'মেসেজ নেই')
+                          )}
                         </p>
                         {c.unread_count > 0 && (
                           <span className="shrink-0 rounded-full bg-[#0d4a36] px-1.5 py-0.5 text-[10px] font-bold text-[#faf7f0] tabular-nums">
@@ -676,7 +717,16 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
               )}
 
               {/* Message Canvas */}
-              <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5">
+              <div className="relative flex-1 min-h-0 flex flex-col">
+                <div
+                  ref={canvasRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+                    setShowJumpPill(dist > 140);
+                  }}
+                  className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5 overscroll-contain"
+                >
                 {msgsLoading ? (
                   <div className="space-y-3 py-6">
                     <Skeleton className="h-12 w-2/3 rounded-2xl" />
@@ -820,6 +870,19 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                   })
                 )}
                 <div ref={scrollEndRef} />
+                </div>
+
+                {showJumpPill && (
+                  <button
+                    type="button"
+                    onClick={() => scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+                    aria-label={isEn ? 'Jump to latest' : 'সর্বশেষ মেসেজে যান'}
+                    className="absolute bottom-3 right-4 z-10 inline-flex items-center gap-1 rounded-full bg-[#0d4a36] px-3 py-1.5 text-[11px] font-bold text-[#faf7f0] shadow-lg hover:bg-[#093829] active:scale-95 transition-transform"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                    {isEn ? 'Latest' : 'নিচে যান'}
+                  </button>
+                )}
               </div>
 
               {/* Sticky Composer */}
@@ -1068,6 +1131,7 @@ export function WhatsAppInbox({ isEn }: { isEn: boolean }) {
                   </button>
 
                   <textarea
+                    ref={textareaRef}
                     rows={1}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
