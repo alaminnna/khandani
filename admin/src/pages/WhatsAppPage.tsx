@@ -714,14 +714,42 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
   );
 }
 
+function renderSamplePreview(body: string, isEn: boolean): string {
+  const sample: Record<string, string> = {
+    '{name}': isEn ? 'Rahim Ahmed' : 'রহিম আহমেদ',
+    '{order_id}': 'KF-2027-DEMO1',
+    '{items}': isEn ? 'Mustard Oil 1L × 1' : 'সরিষার তেল ১ লিটার × ১',
+    '{total}': '385',
+    '{delivery_charge}': '85',
+    '{courier}': 'Steadfast',
+    '{tracking}': 'SF-102938',
+    '{eta}': isEn ? 'Tomorrow' : 'আগামীকাল',
+    '{address}': isEn ? 'Dhanmondi 27, Dhaka' : 'ধানমন্ডি ২৭, ঢাকা',
+    '{shop_phone}': '01896-315082',
+  };
+  let out = body;
+  for (const [k, v] of Object.entries(sample)) {
+    out = out.split(k).join(v);
+  }
+  return out;
+}
+
+function formatQueuePhone(raw: string, isEn: boolean): string {
+  const d = (raw || '').replace(/\D/g, '');
+  if (!d || d.length >= 14) return isEn ? 'Phone pending' : 'নম্বর যাচাই বাকি';
+  if (d.startsWith('8801') && d.length === 13) return `+880 ${d.slice(3, 7)}-${d.slice(7)}`;
+  return raw;
+}
+
 function TemplatesTab({ isEn }: { isEn: boolean }) {
   const qc = useQueryClient();
   const [selectedKey, setSelectedKey] = useState<string>('placed');
-  const [previewText, setPreviewText] = useState<string>('');
-  const [editBn, setEditBn] = useState('');
-  const [editEn, setEditEn] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [delay, setDelay] = useState(0);
+  const [previewLang, setPreviewLang] = useState<'bn' | 'en'>(isEn ? 'en' : 'bn');
+  const [realPreview, setRealPreview] = useState<string>('');
+  const [editBn, setEditBn] = useState<string | null>(null);
+  const [editEn, setEditEn] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [delay, setDelay] = useState<number | null>(null);
 
   const { data: templates = [], isLoading } = useQuery({
     queryKey: ['wa-templates'],
@@ -729,74 +757,91 @@ function TemplatesTab({ isEn }: { isEn: boolean }) {
   });
 
   const active = templates.find((t) => t.event_key === selectedKey) || templates[0];
+  const curBn = editBn ?? active?.body_bn ?? '';
+  const curEn = editEn ?? active?.body_en ?? '';
+  const curEnabled = enabled ?? active?.enabled ?? true;
+  const curDelay = delay ?? active?.delay_minutes ?? 0;
 
-  const loadTemplate = (t: (typeof templates)[number]) => {
-    setSelectedKey(t.event_key);
-    setEditBn(t.body_bn);
-    setEditEn(t.body_en);
-    setEnabled(t.enabled);
-    setDelay(t.delay_minutes);
-    setPreviewText('');
+  const loadTemplate = (key: string) => {
+    setSelectedKey(key);
+    setEditBn(null);
+    setEditEn(null);
+    setEnabled(null);
+    setDelay(null);
+    setRealPreview('');
   };
 
   const saveMut = useMutation({
     mutationFn: () =>
       adminApi.updateWaTemplate(active!.event_key, {
-        body_bn: editBn || active?.body_bn,
-        body_en: editEn || active?.body_en,
-        enabled,
-        delay_minutes: delay,
+        body_bn: curBn,
+        body_en: curEn,
+        enabled: curEnabled,
+        delay_minutes: curDelay,
       }),
     onSuccess: () => {
       toast.success(isEn ? 'Template saved' : 'টেমপ্লেট সংরক্ষিত হয়েছে');
+      setEditBn(null);
+      setEditEn(null);
+      setEnabled(null);
+      setDelay(null);
       qc.invalidateQueries({ queryKey: ['wa-templates'] });
     },
   });
 
   const previewMut = useMutation({
-    mutationFn: () => adminApi.previewWaTemplate(editBn || active?.body_bn || ''),
-    onSuccess: (res) => setPreviewText(res.rendered),
+    mutationFn: () => adminApi.previewWaTemplate(previewLang === 'bn' ? curBn : curEn),
+    onSuccess: (res) => setRealPreview(res.rendered),
   });
 
-  if (isLoading) return <Skeleton className="h-64 w-full" />;
+  if (isLoading) {
+    return (
+      <div className="grid gap-4 lg:grid-cols-12">
+        <Skeleton className="h-64 lg:col-span-3 rounded-2xl" />
+        <Skeleton className="h-80 lg:col-span-5 rounded-2xl" />
+        <Skeleton className="h-80 lg:col-span-4 rounded-2xl" />
+      </div>
+    );
+  }
+
+  const phonePreviewText =
+    realPreview || renderSamplePreview(previewLang === 'bn' ? curBn : curEn, previewLang === 'en');
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <Card className="p-2 space-y-1 max-h-[520px] overflow-y-auto">
+    <div className="grid gap-4 lg:grid-cols-12">
+      {/* Template List */}
+      <Card className="lg:col-span-3 p-2 space-y-1 max-h-[560px] overflow-y-auto">
         {templates.map((t) => (
           <button
             key={t.event_key}
             type="button"
-            onClick={() => loadTemplate(t)}
+            onClick={() => loadTemplate(t.event_key)}
             className={cn(
-              'w-full flex items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors',
-              active?.event_key === t.event_key ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
+              'w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs transition-colors',
+              active?.event_key === t.event_key
+                ? 'bg-[#0d4a36] text-[#faf7f0]'
+                : 'hover:bg-muted'
             )}
           >
-            <span className="font-semibold">{isEn ? t.label_en : t.label_bn}</span>
+            <span className="font-semibold truncate">{isEn ? t.label_en : t.label_bn}</span>
             <Badge variant={t.enabled ? 'success' : 'muted'}>{t.enabled ? 'ON' : 'OFF'}</Badge>
           </button>
         ))}
       </Card>
 
+      {/* Editor */}
       {active && (
-        <Card className="lg:col-span-2 p-5 space-y-4">
+        <Card className="lg:col-span-5 p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-bold">
-              {isEn ? active.label_en : active.label_bn}{' '}
-              <span className="font-mono text-xs text-muted-foreground">({active.event_key})</span>
-            </h2>
+            <div>
+              <h2 className="font-bold text-sm">{isEn ? active.label_en : active.label_bn}</h2>
+              <p className="font-mono text-[10px] text-muted-foreground">{active.event_key}</p>
+            </div>
             <label className="flex items-center gap-2 text-xs font-semibold">
               <input
                 type="checkbox"
-                checked={editBn ? enabled : active.enabled}
-                onChange={(e) => {
-                  if (!editBn) {
-                    setEditBn(active.body_bn);
-                    setEditEn(active.body_en);
-                  }
-                  setEnabled(e.target.checked);
-                }}
+                checked={curEnabled}
+                onChange={(e) => setEnabled(e.target.checked)}
               />
               {isEn ? 'Enabled' : 'সক্রিয়'}
             </label>
@@ -807,8 +852,11 @@ function TemplatesTab({ isEn }: { isEn: boolean }) {
               <button
                 key={v}
                 type="button"
-                onClick={() => setEditBn((cur) => `${cur || active.body_bn} ${v}`)}
-                className="rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] hover:bg-muted"
+                onClick={() => {
+                  if (previewLang === 'bn') setEditBn(`${curBn}${curBn.endsWith(' ') || curBn.endsWith('\n') ? '' : ' '}${v}`);
+                  else setEditEn(`${curEn}${curEn.endsWith(' ') || curEn.endsWith('\n') ? '' : ' '}${v}`);
+                }}
+                className="rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] hover:bg-muted"
               >
                 {v}
               </button>
@@ -818,43 +866,101 @@ function TemplatesTab({ isEn }: { isEn: boolean }) {
           <div className="space-y-1.5">
             <Label>{isEn ? 'Bangla Template (Default)' : 'বাংলা টেমপ্লেট (ডিফল্ট)'}</Label>
             <Textarea
-              rows={4}
-              value={editBn || active.body_bn}
-              onChange={(e) => setEditBn(e.target.value)}
+              rows={6}
+              value={curBn}
+              onFocus={() => setPreviewLang('bn')}
+              onChange={(e) => {
+                setEditBn(e.target.value);
+                setRealPreview('');
+              }}
+              className="text-xs leading-relaxed"
             />
           </div>
           <div className="space-y-1.5">
             <Label>{isEn ? 'English Template' : 'ইংরেজি টেমপ্লেট'}</Label>
             <Textarea
-              rows={3}
-              value={editEn || active.body_en}
-              onChange={(e) => setEditEn(e.target.value)}
+              rows={5}
+              value={curEn}
+              onFocus={() => setPreviewLang('en')}
+              onChange={(e) => {
+                setEditEn(e.target.value);
+                setRealPreview('');
+              }}
+              className="text-xs leading-relaxed"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-2 text-xs">
               <Label>{isEn ? 'Delay (min):' : 'বিলম্ব (মিনিট):'}</Label>
               <Input
                 type="number"
                 min={0}
                 max={1440}
-                value={editBn ? delay : active.delay_minutes}
+                value={curDelay}
                 onChange={(e) => setDelay(Number(e.target.value) || 0)}
-                className="w-20"
+                className="w-20 h-9"
               />
             </div>
-            <Button size="sm" variant="outline" onClick={() => previewMut.mutate()}>
-              {isEn ? 'Preview with Real Order' : 'আসল অর্ডার দিয়ে প্রিভিউ'}
-            </Button>
-            <Button size="sm" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
-              {isEn ? 'Save Template' : 'টেমপ্লেট সংরক্ষণ'}
+            <Button
+              size="sm"
+              className="bg-[#0d4a36] hover:bg-[#093829] text-[#faf7f0]"
+              onClick={() => saveMut.mutate()}
+              disabled={saveMut.isPending}
+            >
+              {isEn ? 'Save Template' : 'সংরক্ষণ করুন'}
             </Button>
           </div>
-          {previewText && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs whitespace-pre-wrap">
-              {previewText}
+        </Card>
+      )}
+
+      {/* Sticky WhatsApp Phone Preview */}
+      {active && (
+        <Card className="lg:col-span-4 p-4 space-y-3 bg-[#f6f1e7] dark:bg-[#101a16] border-[#ded6c5] dark:border-[#24342c] h-fit lg:sticky lg:top-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold">{isEn ? 'Live Phone Preview' : 'ফোন প্রিভিউ'}</span>
+            <div className="inline-flex rounded-md border border-border bg-card overflow-hidden text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewLang('bn');
+                  setRealPreview('');
+                }}
+                className={cn('px-2.5 py-1', previewLang === 'bn' && 'bg-[#0d4a36] text-[#faf7f0]')}
+              >
+                BN
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewLang('en');
+                  setRealPreview('');
+                }}
+                className={cn('px-2.5 py-1', previewLang === 'en' && 'bg-[#0d4a36] text-[#faf7f0]')}
+              >
+                EN
+              </button>
             </div>
-          )}
+          </div>
+
+          <div className="rounded-2xl bg-[#0d4a36] text-[#faf7f0] p-3.5 text-[13px] leading-relaxed whitespace-pre-wrap shadow-sm">
+            {phonePreviewText}
+            <p className="mt-2 text-right text-[10px] opacity-70 tabular-nums">12:30 PM ✓✓</p>
+          </div>
+
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full bg-card"
+            disabled={previewMut.isPending}
+            onClick={() => previewMut.mutate()}
+          >
+            {previewMut.isPending ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            {isEn ? 'Load Real Order Data' : 'আসল অর্ডার দিয়ে প্রিভিউ'}
+          </Button>
         </Card>
       )}
     </div>
@@ -879,16 +985,42 @@ function RulesTab({ isEn }: { isEn: boolean }) {
     },
   });
 
-  if (isLoading || !rules) return <Skeleton className="h-56 w-full" />;
+  if (isLoading || !rules) {
+    return (
+      <Card className="p-5 space-y-4">
+        <Skeleton className="h-6 w-56" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-20 w-full rounded-xl" />
+      </Card>
+    );
+  }
 
-  const val = <K extends keyof typeof rules>(k: K) => (k in form ? (form[k] as (typeof rules)[K]) : rules[k]);
+  const val = <K extends keyof typeof rules>(k: K) =>
+    k in form ? (form[k] as (typeof rules)[K]) : rules[k];
+  const warmupOn = Boolean(val('warmup_mode'));
+  const warmupDay = Math.max(1, Number(val('warmup_day')) || 1);
+  const configuredDaily = Number(val('daily_cap')) || 250;
+  const effectiveDaily = warmupOn
+    ? Math.min(configuredDaily, warmupDay <= 2 ? 20 : warmupDay <= 5 ? 50 : warmupDay <= 10 ? 100 : configuredDaily)
+    : configuredDaily;
 
   return (
     <Card className="p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-bold">
-          {isEn ? 'Anti-Ban Pacing & Automation Rules' : 'অ্যান্টি-ব্যান পেসিং ও অটোমেশন রুলস'}
-        </h2>
+        <div>
+          <h2 className="font-bold">
+            {isEn ? 'Anti-Ban Pacing & Automation Rules' : 'অ্যান্টি-ব্যান পেসিং ও অটোমেশন রুলস'}
+          </h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {isEn
+              ? `Effective daily limit today: ${effectiveDaily}/day${warmupOn ? ` (Warm-up Day ${warmupDay} ramp active; configured max ${configuredDaily})` : ''}`
+              : `আজকের কার্যকর দৈনিক সীমা: ${effectiveDaily}/দিন${warmupOn ? ` (ওয়ার্ম-আপ দিন ${warmupDay}; সর্বোচ্চ সেট ${configuredDaily})` : ''}`}
+          </p>
+        </div>
         <label className="flex items-center gap-2 text-xs font-bold text-amber-600">
           <input
             type="checkbox"
@@ -905,8 +1037,8 @@ function RulesTab({ isEn }: { isEn: boolean }) {
           <Input type="number" value={Number(val('hourly_cap'))} onChange={(e) => setForm({ ...form, hourly_cap: Number(e.target.value) })} />
         </div>
         <div className="space-y-1">
-          <Label>{isEn ? 'Daily Cap' : 'দৈনিক সীমা'}</Label>
-          <Input type="number" value={Number(val('daily_cap'))} onChange={(e) => setForm({ ...form, daily_cap: Number(e.target.value) })} />
+          <Label>{isEn ? 'Daily Cap (Max)' : 'দৈনিক সীমা (সর্বোচ্চ)'}</Label>
+          <Input type="number" value={configuredDaily} onChange={(e) => setForm({ ...form, daily_cap: Number(e.target.value) })} />
         </div>
         <div className="space-y-1">
           <Label>{isEn ? 'Min Delay (sec)' : 'ন্যূনতম বিরতি (সেকেন্ড)'}</Label>
@@ -922,7 +1054,7 @@ function RulesTab({ isEn }: { isEn: boolean }) {
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
-            checked={Boolean(val('warmup_mode'))}
+            checked={warmupOn}
             onChange={(e) => setForm({ ...form, warmup_mode: e.target.checked })}
           />
           {isEn ? 'Warm-up Mode (gradual ramp for new numbers)' : 'ওয়ার্ম-আপ মোড (নতুন নম্বরের জন্য)'}
@@ -934,7 +1066,7 @@ function RulesTab({ isEn }: { isEn: boolean }) {
             min={1}
             max={60}
             className="w-16"
-            value={Number(val('warmup_day'))}
+            value={warmupDay}
             onChange={(e) => setForm({ ...form, warmup_day: Number(e.target.value) })}
           />
         </div>
@@ -960,7 +1092,11 @@ function RulesTab({ isEn }: { isEn: boolean }) {
       </div>
 
       <div className="flex justify-end">
-        <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
+        <Button
+          className="bg-[#0d4a36] hover:bg-[#093829] text-[#faf7f0]"
+          onClick={() => saveMut.mutate()}
+          disabled={saveMut.isPending}
+        >
           {isEn ? 'Save Rules' : 'রুলস সংরক্ষণ করুন'}
         </Button>
       </div>
@@ -973,10 +1109,33 @@ function QueueTab({ isEn }: { isEn: boolean }) {
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
 
+  const { data: rules } = useQuery({
+    queryKey: ['wa-rules'],
+    queryFn: adminApi.getWaRules,
+  });
+
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ['wa-queue', status, search],
     queryFn: () => adminApi.getWaQueue({ status, search: search || undefined }),
     refetchInterval: 15_000,
+    placeholderData: (prev) => prev,
+  });
+
+  const pauseMut = useMutation({
+    mutationFn: (paused: boolean) => adminApi.updateWaRules({ automation_paused: paused }),
+    onSuccess: (_res, paused) => {
+      toast.success(
+        paused
+          ? isEn
+            ? 'Automation queue paused'
+            : 'অটোমেশন কিউ স্থগিত করা হয়েছে'
+          : isEn
+          ? 'Automation queue resumed'
+          : 'অটোমেশন কিউ চালু করা হয়েছে'
+      );
+      qc.invalidateQueries({ queryKey: ['wa-rules'] });
+      qc.invalidateQueries({ queryKey: ['wa-health'] });
+    },
   });
 
   const retryMut = useMutation({
@@ -989,35 +1148,119 @@ function QueueTab({ isEn }: { isEn: boolean }) {
     },
   });
 
+  const statusBadge = (r: (typeof rows)[number]) => {
+    const label =
+      r.direction === 'inbound' && r.status === 'delivered'
+        ? isEn
+          ? 'received'
+          : 'গৃহীত'
+        : r.status;
+    return (
+      <Badge
+        variant={
+          r.status === 'failed'
+            ? 'danger'
+            : r.status === 'queued'
+            ? 'warning'
+            : r.status === 'suppressed'
+            ? 'muted'
+            : 'success'
+        }
+      >
+        {label}
+      </Badge>
+    );
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={isEn ? 'Search phone, order #, text...' : 'ফোন, অর্ডার #, মেসেজ...'}
-          className="max-w-xs"
-        />
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-          className="h-9 rounded-md border border-input bg-card px-2.5 text-xs"
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isEn ? 'Search phone, order #, text...' : 'ফোন, অর্ডার #, মেসেজ...'}
+            className="max-w-xs"
+          />
+          <select
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            className="h-9 rounded-md border border-input bg-card px-2.5 text-xs"
+          >
+            <option value="all">{isEn ? 'All Status' : 'সব অবস্থা'}</option>
+            <option value="queued">Queued</option>
+            <option value="sent">Sent</option>
+            <option value="delivered">Delivered</option>
+            <option value="read">Read</option>
+            <option value="failed">Failed</option>
+            <option value="suppressed">Suppressed</option>
+          </select>
+        </div>
+
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pauseMut.isPending}
+          onClick={() => pauseMut.mutate(!rules?.automation_paused)}
         >
-          <option value="all">{isEn ? 'All Status' : 'সব অবস্থা'}</option>
-          <option value="queued">Queued</option>
-          <option value="sent">Sent</option>
-          <option value="delivered">Delivered</option>
-          <option value="read">Read</option>
-          <option value="failed">Failed</option>
-          <option value="suppressed">Suppressed</option>
-        </select>
+          {rules?.automation_paused
+            ? isEn
+              ? 'Resume Queue'
+              : 'কিউ চালু করুন'
+            : isEn
+            ? 'Pause Queue'
+            : 'কিউ স্থগিত করুন'}
+        </Button>
       </div>
 
-      <Card className="overflow-x-auto">
+      {/* Mobile Cards (< md) */}
+      <div className="space-y-2.5 md:hidden">
+        {isLoading ? (
+          [1, 2, 3].map((i) => <Skeleton key={i} className="h-24 w-full rounded-2xl" />)
+        ) : rows.length === 0 ? (
+          <Card className="p-8 text-center text-xs text-muted-foreground">
+            {isEn ? 'No messages in queue/log.' : 'কিউ বা লগে কোনো মেসেজ নেই।'}
+          </Card>
+        ) : (
+          rows.map((r) => (
+            <Card key={r.id} className="p-3.5 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono font-semibold">{formatQueuePhone(r.phone, isEn)}</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {formatDateTime(r.created_at)}
+                    {r.order_number ? ` · ${r.order_number}` : ''}
+                    {r.direction === 'inbound' ? (isEn ? ' · In' : ' · আগত') : isEn ? ' · Out' : ' · প্রেরিত'}
+                  </p>
+                </div>
+                {statusBadge(r)}
+              </div>
+              <p className="text-foreground/90 line-clamp-2">{r.body}</p>
+              {r.error_reason && (
+                <p className="text-[10px] text-red-600 dark:text-red-400">{r.error_reason}</p>
+              )}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[10px] text-muted-foreground tabular-nums">
+                  {isEn ? `Attempts: ${r.attempts}/${r.max_attempts}` : `চেষ্টা: ${r.attempts}/${r.max_attempts}`}
+                </span>
+                {(r.status === 'queued' || r.status === 'failed') && (
+                  <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => retryMut.mutate(r.id)}>
+                    <RefreshCw className="h-3 w-3" /> {isEn ? 'Retry' : 'আবার চেষ্টা'}
+                  </Button>
+                )}
+              </div>
+            </Card>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table (md+) */}
+      <Card className="hidden md:block overflow-x-auto">
         <table className="w-full text-xs">
           <thead className="bg-muted/50 text-left text-muted-foreground">
             <tr>
               <th className="px-4 py-3 font-semibold">{isEn ? 'Time' : 'সময়'}</th>
+              <th className="px-4 py-3 font-semibold">{isEn ? 'Direction' : 'ধরন'}</th>
               <th className="px-4 py-3 font-semibold">{isEn ? 'Phone / Order' : 'ফোন / অর্ডার'}</th>
               <th className="px-4 py-3 font-semibold">{isEn ? 'Message' : 'মেসেজ'}</th>
               <th className="px-4 py-3 font-semibold">{isEn ? 'Status' : 'অবস্থা'}</th>
@@ -1026,21 +1269,26 @@ function QueueTab({ isEn }: { isEn: boolean }) {
           </thead>
           <tbody className="divide-y divide-border">
             {isLoading ? (
-              <tr><td colSpan={5} className="p-6 text-center"><Skeleton className="h-8 w-full" /></td></tr>
+              <tr><td colSpan={6} className="p-6 text-center"><Skeleton className="h-8 w-full" /></td></tr>
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-muted-foreground">
+                <td colSpan={6} className="p-8 text-center text-muted-foreground">
                   {isEn ? 'No messages in queue/log.' : 'কিউ বা লগে কোনো মেসেজ নেই।'}
                 </td>
               </tr>
             ) : (
               rows.map((r) => (
                 <tr key={r.id}>
-                  <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
+                  <td className="px-4 py-3 whitespace-nowrap text-muted-foreground tabular-nums">
                     {formatDateTime(r.created_at)}
                   </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <Badge variant="muted">
+                      {r.direction === 'inbound' ? (isEn ? 'Inbound' : 'আগত') : isEn ? 'Outbound' : 'প্রেরিত'}
+                    </Badge>
+                  </td>
                   <td className="px-4 py-3">
-                    <p className="font-mono font-semibold">{r.phone}</p>
+                    <p className="font-mono font-semibold">{formatQueuePhone(r.phone, isEn)}</p>
                     {r.order_number && <p className="text-[10px] text-muted-foreground">{r.order_number}</p>}
                   </td>
                   <td className="px-4 py-3 max-w-xs">
@@ -1050,19 +1298,12 @@ function QueueTab({ isEn }: { isEn: boolean }) {
                     )}
                   </td>
                   <td className="px-4 py-3">
-                    <Badge
-                      variant={
-                        r.status === 'failed'
-                          ? 'danger'
-                          : r.status === 'queued'
-                          ? 'warning'
-                          : r.status === 'suppressed'
-                          ? 'muted'
-                          : 'success'
-                      }
-                    >
-                      {r.status}
-                    </Badge>
+                    <div className="flex flex-col gap-0.5 items-start">
+                      {statusBadge(r)}
+                      <span className="text-[10px] text-muted-foreground tabular-nums">
+                        {r.attempts}/{r.max_attempts}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-right">
                     {(r.status === 'queued' || r.status === 'failed') && (
@@ -1091,6 +1332,11 @@ function HealthTab({ isEn }: { isEn: boolean }) {
     queryFn: adminApi.getWaHealth,
   });
 
+  const { data: rules } = useQuery({
+    queryKey: ['wa-rules'],
+    queryFn: adminApi.getWaRules,
+  });
+
   const addMut = useMutation({
     mutationFn: () => adminApi.addWaSuppression(phone, 'manual', note),
     onSuccess: () => {
@@ -1109,33 +1355,64 @@ function HealthTab({ isEn }: { isEn: boolean }) {
     },
   });
 
-  if (isLoading || !h) return <Skeleton className="h-56 w-full" />;
+  if (isLoading || !h) {
+    return (
+      <div className="space-y-4">
+        <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-24 w-full rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="h-36 w-full rounded-2xl" />
+      </div>
+    );
+  }
+
+  const pct = h.effective_daily_cap > 0 ? Math.min(100, Math.round((h.sent_24h / h.effective_daily_cap) * 100)) : 0;
 
   return (
     <div className="space-y-4">
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         <Card className="p-4">
           <p className="text-[11px] text-muted-foreground">{isEn ? 'Ban-Risk Score' : 'ঝুঁকি স্কোর'}</p>
-          <p className="mt-1 text-2xl font-extrabold">{h.risk_score}/100</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums">{h.risk_score}/100</p>
           <Badge variant={h.risk_level === 'green' ? 'success' : h.risk_level === 'yellow' ? 'warning' : 'danger'}>
             {h.risk_level.toUpperCase()}
           </Badge>
         </Card>
-        <Card className="p-4">
+        <Card className="p-4 space-y-1.5">
           <p className="text-[11px] text-muted-foreground">{isEn ? 'Sent (24h)' : 'পাঠানো (২৪ ঘণ্টা)'}</p>
-          <p className="mt-1 text-2xl font-extrabold">{h.sent_24h}</p>
+          <p className="text-2xl font-extrabold tabular-nums">
+            {h.sent_24h}
+            <span className="text-xs font-medium text-muted-foreground"> / {h.effective_daily_cap}</span>
+          </p>
+          <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+            <div
+              className={cn(
+                'h-full rounded-full transition-all',
+                pct >= 100 ? 'bg-red-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-600'
+              )}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
           <p className="text-[10px] text-muted-foreground">
-            {isEn ? `Cap: ${h.effective_daily_cap}/day` : `সীমা: ${h.effective_daily_cap}/দিন`}
+            {rules?.warmup_mode
+              ? isEn
+                ? `Warm-up Day ${rules.warmup_day} cap (max ${rules.daily_cap})`
+                : `ওয়ার্ম-আপ দিন ${rules.warmup_day} (সর্বোচ্চ ${rules.daily_cap})`
+              : isEn
+              ? `Daily cap: ${h.effective_daily_cap}/day`
+              : `দৈনিক সীমা: ${h.effective_daily_cap}/দিন`}
           </p>
         </Card>
         <Card className="p-4">
           <p className="text-[11px] text-muted-foreground">{isEn ? 'Failed (24h)' : 'ব্যর্থ (২৪ ঘণ্টা)'}</p>
-          <p className="mt-1 text-2xl font-extrabold text-red-600">{h.failed_24h}</p>
-          <p className="text-[10px] text-muted-foreground">{h.fail_rate_pct.toFixed(1)}%</p>
+          <p className="mt-1 text-2xl font-extrabold text-red-600 tabular-nums">{h.failed_24h}</p>
+          <p className="text-[10px] text-muted-foreground tabular-nums">{h.fail_rate_pct.toFixed(1)}%</p>
         </Card>
         <Card className="p-4">
           <p className="text-[11px] text-muted-foreground">{isEn ? 'Opt-outs' : 'অপ্ট-আউট'}</p>
-          <p className="mt-1 text-2xl font-extrabold">{h.opt_out_count}</p>
+          <p className="mt-1 text-2xl font-extrabold tabular-nums">{h.opt_out_count}</p>
           <p className="text-[10px] text-muted-foreground">STOP / বন্ধ</p>
         </Card>
       </div>

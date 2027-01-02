@@ -215,6 +215,7 @@ export function WhatsAppInbox({
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -624,6 +625,19 @@ export function WhatsAppInbox({
 
         {/* ================= CENTER PANE: THREAD ================= */}
         <section
+          onTouchStart={(e) => {
+            const x = e.touches[0]?.clientX ?? 999;
+            touchStartXRef.current = x < 36 ? x : null;
+          }}
+          onTouchEnd={(e) => {
+            const startX = touchStartXRef.current;
+            touchStartXRef.current = null;
+            if (startX === null) return;
+            const endX = e.changedTouches[0]?.clientX ?? 0;
+            if (endX - startX > 72) {
+              setMobileView('list');
+            }
+          }}
           className={cn(
             'flex flex-col min-w-0 bg-[#f6f1e7] dark:bg-[#0f1814]',
             mobileView === 'list' && 'hidden lg:flex'
@@ -765,7 +779,7 @@ export function WhatsAppInbox({
                       <div key={m.id} className={cn('flex', out ? 'justify-end' : 'justify-start')}>
                         <div
                           className={cn(
-                            'max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 text-xs shadow-sm space-y-1',
+                            'max-w-[84%] sm:max-w-[65%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-[1.48] shadow-sm space-y-1 motion-safe:transition-transform',
                             out
                               ? 'bg-[#0d4a36] text-[#faf7f0] rounded-br-sm dark:bg-[#156147]'
                               : 'bg-white text-[#1f2924] border border-[#e6dfd1] rounded-bl-sm dark:bg-[#1b2822] dark:text-[#eef3ef] dark:border-[#2a3b33]'
@@ -1150,7 +1164,10 @@ export function WhatsAppInbox({
                       }
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      const isDesktop =
+                        typeof window !== 'undefined' &&
+                        window.matchMedia('(pointer: fine)').matches;
+                      if (e.key === 'Enter' && !e.shiftKey && isDesktop) {
                         e.preventDefault();
                         if (draft.trim() || mediaUrl) sendMut.mutate();
                       }

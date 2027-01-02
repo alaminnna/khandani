@@ -1060,6 +1060,10 @@ pub async fn retry_message(
             .bind(&id)
             .execute(pool)
             .await;
+            state.wa_engine.emit_event(
+                "status",
+                json!({ "message_id": id, "status": "sent", "wa_message_id": wa_id }),
+            );
             Ok(Json(json!({ "status": "sent", "wa_message_id": wa_id })))
         }
         Err(e) => {
@@ -1068,6 +1072,10 @@ pub async fn retry_message(
                 .bind(&id)
                 .execute(pool)
                 .await;
+            state.wa_engine.emit_event(
+                "status",
+                json!({ "message_id": id, "status": "queued", "error_reason": e }),
+            );
             Ok(Json(json!({ "status": "queued", "error_reason": e })))
         }
     }
