@@ -138,6 +138,7 @@ async fn main() {
         .route("/products/{slug}", get(routes::public::get_product_by_slug))
         .route("/hero-slides", get(routes::public::get_hero_slides))
         .route("/media/{filename}", get(routes::public::get_media_proxy))
+        .route("/media/images/{filename}", get(routes::public::get_media_proxy))
         .route("/pages/{slug}", get(routes::public::get_page_by_slug))
         .route("/delivery/quote", post(routes::public::quote_delivery))
         .route("/coupons/validate", post(routes::public::validate_coupon))

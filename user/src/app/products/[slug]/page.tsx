@@ -21,7 +21,7 @@ export async function generateMetadata({
   const data = await getProductBySlug(slug);
   if (!data) return { title: 'Product Not Found' };
   const { product } = data;
-  const minPrice = Math.min(...product.variants.map((v) => v.price_bdt));
+  const minPrice = product.variants.length > 0 ? Math.min(...product.variants.map((v) => v.price_bdt)) : product.base_price_bdt;
   const isOil = product.slug.includes('mustard-oil') || product.category_slug.includes('mustard');
   const keywords = isOil
     ? [
@@ -77,8 +77,8 @@ export default async function ProductDetailPage({
   if (!data) notFound();
 
   const { product, related, reviews_summary } = data;
-  const minPrice = Math.min(...product.variants.map((v) => v.price_bdt));
-  const maxPrice = Math.max(...product.variants.map((v) => v.price_bdt));
+  const minPrice = product.variants.length > 0 ? Math.min(...product.variants.map((v) => v.price_bdt)) : product.base_price_bdt;
+  const maxPrice = product.variants.length > 0 ? Math.max(...product.variants.map((v) => v.price_bdt)) : product.base_price_bdt;
   const productUrl = `${settings.canonical_domain}/products/${product.slug}`;
   const normalizedImages = product.images.map((i) =>
     i.startsWith('http')

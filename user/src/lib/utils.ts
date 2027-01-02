@@ -17,7 +17,8 @@ const MEDIA_CDN_BASE = (
   process.env.NEXT_PUBLIC_MEDIA_CDN_BASE || 'https://cdn.khandanifood.bd'
 ).replace(/\/+$/, '');
 
-function cdnMediaUrl(filename: string): string {
+function cdnMediaUrl(pathOrFilename: string): string {
+  const filename = pathOrFilename.split('?')[0].replace(/^\/+/, '').replace(/^images\//, '').split('/').filter(Boolean).pop() || pathOrFilename;
   return `${MEDIA_CDN_BASE}/api/v1/media/${encodeURIComponent(filename)}`;
 }
 

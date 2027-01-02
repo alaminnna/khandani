@@ -459,43 +459,93 @@ async fn sync_product_variants(
             continue;
         }
         let raw_id = v.id.clone().unwrap_or_default();
-        let vid = if raw_id.is_empty() || raw_id.starts_with("tmp-") {
-            format!("var-{}", &Uuid::new_v4().to_string()[..8])
+        let is_existing_for_product = if !raw_id.is_empty() && !raw_id.starts_with("tmp-") {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM product_variants WHERE id = ? AND product_id = ?",
+            )
+            .bind(&raw_id)
+            .bind(product_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+                > 0
         } else {
-            raw_id
+            false
         };
-        let sku = v
+        let vid = if is_existing_for_product {
+            raw_id
+        } else {
+            format!("var-{}", &Uuid::new_v4().to_string()[..8])
+        };
+
+        let base_sku = v
             .sku
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("{}-{}", product_sku, idx + 1));
+
+        // Ensure SKU is unique across OTHER variant rows so INSERT never collides with another product
+        let sku_taken_by_other: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM product_variants WHERE sku = ? AND id != ?",
+        )
+        .bind(&base_sku)
+        .bind(&vid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+        let sku = if sku_taken_by_other > 0 {
+            format!("{}-{}", base_sku, &Uuid::new_v4().to_string()[..4].to_uppercase())
+        } else {
+            base_sku
+        };
+
         let stock = v.stock.unwrap_or(0);
         let weight_kg = v
             .weight_kg
             .filter(|w| *w > 0.0)
             .unwrap_or_else(|| crate::services::delivery::estimate_variant_weight_kg(&size));
 
-        sqlx::query(
-            "INSERT INTO product_variants (id, product_id, size, price_bdt, compare_at_bdt, stock, sku, weight_kg, image) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
-             ON DUPLICATE KEY UPDATE \
-               size = VALUES(size), price_bdt = VALUES(price_bdt), compare_at_bdt = VALUES(compare_at_bdt), \
-               stock = VALUES(stock), sku = VALUES(sku), weight_kg = VALUES(weight_kg), image = VALUES(image)",
-        )
-        .bind(&vid)
-        .bind(product_id)
-        .bind(&size)
-        .bind(v.price_bdt)
-        .bind(v.compare_at_bdt)
-        .bind(stock)
-        .bind(&sku)
-        .bind(weight_kg)
-        .bind(&v.image)
-        .execute(pool)
-        .await
-        .map_err(db_err)?;
+        if is_existing_for_product {
+            sqlx::query(
+                "UPDATE product_variants SET size = ?, price_bdt = ?, compare_at_bdt = ?, stock = ?, sku = ?, weight_kg = ?, image = ? \
+                 WHERE id = ? AND product_id = ?",
+            )
+            .bind(&size)
+            .bind(v.price_bdt)
+            .bind(v.compare_at_bdt)
+            .bind(stock)
+            .bind(&sku)
+            .bind(weight_kg)
+            .bind(&v.image)
+            .bind(&vid)
+            .bind(product_id)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
+        } else {
+            sqlx::query(
+                "INSERT INTO product_variants (id, product_id, size, price_bdt, compare_at_bdt, stock, sku, weight_kg, image) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&vid)
+            .bind(product_id)
+            .bind(&size)
+            .bind(v.price_bdt)
+            .bind(v.compare_at_bdt)
+            .bind(stock)
+            .bind(&sku)
+            .bind(weight_kg)
+            .bind(&v.image)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
+        }
 
         keep_ids.push(vid.clone());
         saved.push(json!({

@@ -157,13 +157,17 @@ export async function getActiveProducts(params?: {
     }
   }
   if (params?.sort === 'price_asc') {
-    list = [...list].sort(
-      (a, b) => Math.min(...a.variants.map((v) => v.price_bdt)) - Math.min(...b.variants.map((v) => v.price_bdt))
-    );
+    list = [...list].sort((a, b) => {
+      const aMin = a.variants.length > 0 ? Math.min(...a.variants.map((v) => v.price_bdt)) : a.base_price_bdt;
+      const bMin = b.variants.length > 0 ? Math.min(...b.variants.map((v) => v.price_bdt)) : b.base_price_bdt;
+      return aMin - bMin;
+    });
   } else if (params?.sort === 'price_desc') {
-    list = [...list].sort(
-      (a, b) => Math.min(...b.variants.map((v) => v.price_bdt)) - Math.min(...a.variants.map((v) => v.price_bdt))
-    );
+    list = [...list].sort((a, b) => {
+      const aMin = a.variants.length > 0 ? Math.min(...a.variants.map((v) => v.price_bdt)) : a.base_price_bdt;
+      const bMin = b.variants.length > 0 ? Math.min(...b.variants.map((v) => v.price_bdt)) : b.base_price_bdt;
+      return bMin - aMin;
+    });
   }
   return list;
 }
