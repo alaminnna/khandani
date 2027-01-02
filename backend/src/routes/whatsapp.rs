@@ -1487,6 +1487,7 @@ mod tests {
             email: "owner@khandanifood.bd".to_string(),
             role: "owner".to_string(),
             exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
+            tv: Some(1),
         };
         let token = encode(
             &Header::default(),

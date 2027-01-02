@@ -7,6 +7,17 @@ use tracing::{info, warn};
 
 /// Idempotent owner account seed (reads ADMIN_SEED_EMAIL / ADMIN_SEED_PASSWORD from env).
 pub async fn ensure_admin_user(pool: &MySqlPool) {
+    let _ = sqlx::query(
+        "ALTER TABLE admin_users ADD COLUMN active BOOLEAN NOT NULL DEFAULT TRUE",
+    )
+    .execute(pool)
+    .await;
+    let _ = sqlx::query(
+        "ALTER TABLE admin_users ADD COLUMN token_version INT NOT NULL DEFAULT 1",
+    )
+    .execute(pool)
+    .await;
+
     let exists: Result<(i64,), _> = sqlx::query_as("SELECT COUNT(*) FROM admin_users")
         .fetch_one(pool)
         .await;

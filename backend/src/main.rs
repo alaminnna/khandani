@@ -263,7 +263,22 @@ async fn main() {
         .route("/version", get(routes::admin::get_version))
         .route("/admin/jobs", get(routes::admin::get_jobs))
         .route("/admin/audit-log", get(routes::admin::get_audit_log))
-        .route("/admin/users", get(routes::admin::list_users));
+        .route(
+            "/admin/users",
+            get(routes::admin::list_users).post(routes::admin::create_user),
+        )
+        .route(
+            "/admin/users/{id}",
+            axum::routing::patch(routes::admin::update_user).delete(routes::admin::delete_user),
+        )
+        .route(
+            "/admin/users/{id}/reset-password",
+            post(routes::admin::reset_user_password),
+        )
+        .route(
+            "/admin/users/{id}/revoke-sessions",
+            post(routes::admin::revoke_user_sessions),
+        );
 
     let app = Router::new()
         .route("/health", get(routes::health::health_check))

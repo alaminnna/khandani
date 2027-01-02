@@ -533,10 +533,17 @@ export const adminApi = {
 
   // Users & Audit Log
   getUsers: () => request<AdminUserAccount[]>('/admin/users'),
-  createUser: (data: Partial<AdminUserAccount>) =>
+  createUser: (data: Partial<AdminUserAccount> & { password?: string }) =>
     request<AdminUserAccount>('/admin/users', { method: 'POST', body: data }),
   updateUser: (id: string, data: Partial<AdminUserAccount>) =>
     request<AdminUserAccount>(`/admin/users/${id}`, { method: 'PATCH', body: data }),
+  resetUserPassword: (id: string, password: string) =>
+    request<{ reset: boolean; session_revoked: boolean }>(`/admin/users/${id}/reset-password`, {
+      method: 'POST',
+      body: { password },
+    }),
+  revokeUserSessions: (id: string) =>
+    request<{ revoked: boolean }>(`/admin/users/${id}/revoke-sessions`, { method: 'POST' }),
   deleteUser: (id: string) =>
     request<{ deleted: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }),
   getAuditLog: () => request<AuditLogEntry[]>('/admin/audit-log'),

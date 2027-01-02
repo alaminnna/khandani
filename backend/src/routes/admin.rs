@@ -20,6 +20,8 @@ pub struct Claims {
     pub email: String,
     pub role: String,
     pub exp: usize,
+    #[serde(default)]
+    pub tv: Option<i32>,
 }
 
 pub fn verify_token(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
@@ -184,20 +186,28 @@ pub async fn login(
     let pool = require_pool(&state)?;
     let email = req.email.trim().to_lowercase();
 
-    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT id, name, email, password_hash, role FROM admin_users WHERE email = ? LIMIT 1",
+    let row: Option<(String, String, String, String, String, bool, i32)> = sqlx::query_as(
+        "SELECT id, name, email, password_hash, role, COALESCE(active, TRUE), COALESCE(token_version, 1) \
+         FROM admin_users WHERE email = ? LIMIT 1",
     )
     .bind(&email)
     .fetch_optional(pool)
     .await
     .map_err(db_err)?;
 
-    let Some((id, name, db_email, password_hash, role)) = row else {
+    let Some((id, name, db_email, password_hash, role, is_active, token_version)) = row else {
         return Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": { "code": "INVALID_CREDENTIALS", "message": "Invalid email or password" } })),
         ));
     };
+
+    if !is_active {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": { "code": "USER_DISABLED", "message": "This admin account has been disabled" } })),
+        ));
+    }
 
     let parsed = PasswordHash::new(&password_hash).map_err(|_| {
         (
@@ -231,6 +241,7 @@ pub async fn login(
         email: db_email.clone(),
         role: role.clone(),
         exp,
+        tv: Some(token_version),
     };
 
     let token = jsonwebtoken::encode(
@@ -262,12 +273,43 @@ pub async fn refresh_token(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    let row: Option<(bool, i32, String)> = sqlx::query_as(
+        "SELECT COALESCE(active, TRUE), COALESCE(token_version, 1), role FROM admin_users WHERE id = ? LIMIT 1",
+    )
+    .bind(&claims.sub)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((is_active, db_tv, db_role)) = row else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "TOKEN_REVOKED", "message": "Account no longer exists" } })),
+        ));
+    };
+    if !is_active {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": { "code": "USER_DISABLED", "message": "Account has been disabled" } })),
+        ));
+    }
+    if let Some(claim_tv) = claims.tv {
+        if claim_tv != db_tv {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": { "code": "TOKEN_REVOKED", "message": "Session was revoked — please sign in again" } })),
+            ));
+        }
+    }
+
     let exp = (Utc::now() + Duration::hours(state.config.jwt_ttl_hours)).timestamp() as usize;
     let new_claims = Claims {
         sub: claims.sub,
         email: claims.email,
-        role: claims.role,
+        role: db_role,
         exp,
+        tv: Some(db_tv),
     };
     let token = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
@@ -1592,14 +1634,58 @@ pub async fn get_jobs(
     Ok(Json(json!({ "items": items })))
 }
 
+fn default_permissions_for_role(role: &str) -> Value {
+    let is_owner = role == "owner";
+    json!({
+        "orders": true,
+        "products": true,
+        "inventory": true,
+        "reports": is_owner,
+        "settings_view": is_owner,
+        "settings_edit": is_owner
+    })
+}
+
+fn parse_user_permissions(role: &str, raw: Option<&str>) -> Value {
+    if role == "owner" {
+        return default_permissions_for_role("owner");
+    }
+    let parsed = raw
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .filter(|v| v.is_object());
+    let mut base = default_permissions_for_role("staff");
+    if let (Some(obj), Some(bobj)) = (parsed.as_ref().and_then(|v| v.as_object()), base.as_object_mut()) {
+        for key in ["orders", "products", "inventory", "reports", "settings_view", "settings_edit"] {
+            if let Some(val) = obj.get(key).and_then(|v| v.as_bool()) {
+                bobj.insert(key.to_string(), json!(val));
+            }
+        }
+    }
+    base
+}
+
+fn hash_admin_password(password: &str) -> Result<String, (StatusCode, Json<Value>)> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": { "code": "HASH_ERROR", "message": "Failed to hash password" } })),
+            )
+        })
+}
+
 pub async fn list_users(
     headers: HeaderMap,
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = require_owner(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let rows = sqlx::query_as::<_, (String, String, String, String, String)>(
-        "SELECT u.id, u.name, u.email, u.role, \
+    let rows = sqlx::query_as::<_, (String, String, String, String, Option<String>, bool, i32, String)>(
+        "SELECT u.id, u.name, u.email, u.role, CAST(u.permissions_json AS CHAR), \
+         COALESCE(u.active, TRUE), COALESCE(u.token_version, 1), \
          COALESCE((SELECT CAST(MAX(a.created_at) AS CHAR) FROM audit_log a WHERE a.actor_email = u.email AND a.action = 'login'), CAST(u.created_at AS CHAR)) \
          FROM admin_users u ORDER BY u.created_at ASC",
     )
@@ -1608,26 +1694,428 @@ pub async fn list_users(
     .map_err(db_err)?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, email, role, last_login)| {
-            let is_owner = role == "owner";
+        .map(|(id, name, email, role, perms_raw, active, token_version, last_login)| {
             json!({
                 "id": id,
                 "name": name,
                 "email": email,
                 "role": role,
+                "active": active,
+                "token_version": token_version,
                 "last_login_at": last_login.replace(' ', "T") + "Z",
-                "permissions": {
-                    "orders": true,
-                    "products": true,
-                    "inventory": true,
-                    "reports": is_owner,
-                    "settings_view": is_owner,
-                    "settings_edit": is_owner
-                }
+                "permissions": parse_user_permissions(&role, perms_raw.as_deref()),
             })
         })
         .collect();
     Ok(Json(json!(items)))
+}
+
+#[derive(Deserialize)]
+pub struct CreateUserRequest {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+    pub role: Option<String>,
+    pub permissions: Option<Value>,
+}
+
+pub async fn create_user(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(req): Json<CreateUserRequest>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let name = req.name.trim();
+    let email = req.email.trim().to_lowercase();
+    if name.len() < 2 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_NAME", "message": "Name must be at least 2 characters" } })),
+        ));
+    }
+    if !email.contains('@') || !email.contains('.') || email.len() < 5 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_EMAIL", "message": "Enter a valid email address" } })),
+        ));
+    }
+    if req.password.len() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "WEAK_PASSWORD", "message": "Password must be at least 8 characters" } })),
+        ));
+    }
+
+    let role = match req.role.as_deref().map(str::trim).unwrap_or("staff") {
+        "owner" => "owner",
+        "staff" => "staff",
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_ROLE", "message": "Role must be owner or staff" } })),
+            ));
+        }
+    };
+
+    let dup: Option<(String,)> = sqlx::query_as("SELECT id FROM admin_users WHERE email = ? LIMIT 1")
+        .bind(&email)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+    if dup.is_some() {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": { "code": "EMAIL_EXISTS", "message": "An admin user with this email already exists" } })),
+        ));
+    }
+
+    let perms_str = req.permissions.as_ref().map(|v| v.to_string());
+    let perms = parse_user_permissions(role, perms_str.as_deref());
+    let password_hash = hash_admin_password(&req.password)?;
+    let id = format!("usr-{}", &Uuid::new_v4().simple().to_string()[..12]);
+
+    sqlx::query(
+        "INSERT INTO admin_users (id, name, email, password_hash, role, permissions_json, active, token_version) \
+         VALUES (?, ?, ?, ?, ?, ?, TRUE, 1)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(role)
+    .bind(perms.to_string())
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    let ip = client_ip(&headers);
+    write_audit(
+        pool,
+        &claims,
+        "user.create",
+        &format!("admin_users/{email}"),
+        json!({ "id": id, "role": role, "_ip": ip }),
+    )
+    .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": id,
+            "name": name,
+            "email": email,
+            "role": role,
+            "active": true,
+            "token_version": 1,
+            "permissions": perms,
+            "last_login_at": Utc::now().to_rfc3339(),
+        })),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateUserRequest {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub role: Option<String>,
+    pub active: Option<bool>,
+    pub permissions: Option<Value>,
+}
+
+pub async fn update_user(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateUserRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let row: Option<(String, String, String, String, Option<String>, bool, i32)> = sqlx::query_as(
+        "SELECT id, name, email, role, CAST(permissions_json AS CHAR), COALESCE(active, TRUE), COALESCE(token_version, 1) \
+         FROM admin_users WHERE id = ? LIMIT 1",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?;
+
+    let Some((uid, cur_name, cur_email, cur_role, cur_perms, cur_active, cur_tv)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "User not found" } })),
+        ));
+    };
+
+    let new_name = req
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cur_name)
+        .to_string();
+    let new_email = req
+        .email
+        .as_deref()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| cur_email.clone());
+
+    if !new_email.contains('@') || !new_email.contains('.') {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "INVALID_EMAIL", "message": "Enter a valid email address" } })),
+        ));
+    }
+    if new_email != cur_email {
+        let dup: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM admin_users WHERE email = ? AND id != ? LIMIT 1")
+                .bind(&new_email)
+                .bind(&uid)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_err)?;
+        if dup.is_some() {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({ "error": { "code": "EMAIL_EXISTS", "message": "Another user already uses this email" } })),
+            ));
+        }
+    }
+
+    let new_role = match req.role.as_deref().map(str::trim) {
+        Some("owner") => "owner".to_string(),
+        Some("staff") => "staff".to_string(),
+        Some(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "INVALID_ROLE", "message": "Role must be owner or staff" } })),
+            ));
+        }
+        None => cur_role.clone(),
+    };
+
+    let new_active = req.active.unwrap_or(cur_active);
+    if uid == claims.sub && !new_active {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "SELF_DISABLE", "message": "You cannot disable your own owner account" } })),
+        ));
+    }
+    if cur_role == "owner" && (new_role != "owner" || !new_active) {
+        let (owner_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM admin_users WHERE role = 'owner' AND COALESCE(active, TRUE) = TRUE AND id != ?",
+        )
+        .bind(&uid)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+        if owner_count == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "LAST_OWNER", "message": "Cannot demote or disable the last active owner" } })),
+            ));
+        }
+    }
+
+    let perms_str = req.permissions.as_ref().map(|v| v.to_string()).or(cur_perms);
+    let new_perms = parse_user_permissions(&new_role, perms_str.as_deref());
+    let bump_tv = (!new_active && cur_active) || (new_role != cur_role);
+    let new_tv = if bump_tv { cur_tv + 1 } else { cur_tv };
+
+    sqlx::query(
+        "UPDATE admin_users SET name = ?, email = ?, role = ?, active = ?, permissions_json = ?, token_version = ? WHERE id = ?",
+    )
+    .bind(&new_name)
+    .bind(&new_email)
+    .bind(&new_role)
+    .bind(new_active)
+    .bind(new_perms.to_string())
+    .bind(new_tv)
+    .bind(&uid)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    let ip = client_ip(&headers);
+    write_audit(
+        pool,
+        &claims,
+        "user.update",
+        &format!("admin_users/{new_email}"),
+        json!({ "id": uid, "role": new_role, "active": new_active, "session_revoked": bump_tv, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": uid,
+        "name": new_name,
+        "email": new_email,
+        "role": new_role,
+        "active": new_active,
+        "token_version": new_tv,
+        "permissions": new_perms,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ResetUserPasswordRequest {
+    pub password: String,
+}
+
+pub async fn reset_user_password(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<ResetUserPasswordRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    if req.password.len() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "WEAK_PASSWORD", "message": "Password must be at least 8 characters" } })),
+        ));
+    }
+
+    let existing: Option<(String,)> = sqlx::query_as("SELECT email FROM admin_users WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+    let Some((email,)) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "User not found" } })),
+        ));
+    };
+
+    let hash = hash_admin_password(&req.password)?;
+    sqlx::query(
+        "UPDATE admin_users SET password_hash = ?, failed_logins = 0, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?",
+    )
+    .bind(&hash)
+    .bind(&id)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+
+    let ip = client_ip(&headers);
+    write_audit(
+        pool,
+        &claims,
+        "user.reset_password",
+        &format!("admin_users/{email}"),
+        json!({ "id": id, "session_revoked": true, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({ "reset": true, "session_revoked": true })))
+}
+
+pub async fn revoke_user_sessions(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    let existing: Option<(String,)> = sqlx::query_as("SELECT email FROM admin_users WHERE id = ? LIMIT 1")
+        .bind(&id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err)?;
+    let Some((email,)) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "User not found" } })),
+        ));
+    };
+
+    sqlx::query("UPDATE admin_users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+    let ip = client_ip(&headers);
+    write_audit(
+        pool,
+        &claims,
+        "user.revoke_sessions",
+        &format!("admin_users/{email}"),
+        json!({ "id": id, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({ "revoked": true })))
+}
+
+pub async fn delete_user(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = require_owner(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+
+    if id == claims.sub {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "code": "SELF_DELETE", "message": "You cannot delete your own account" } })),
+        ));
+    }
+
+    let existing: Option<(String, String)> =
+        sqlx::query_as("SELECT email, role FROM admin_users WHERE id = ? LIMIT 1")
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .map_err(db_err)?;
+    let Some((email, role)) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "User not found" } })),
+        ));
+    };
+
+    if role == "owner" {
+        let (owner_count,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM admin_users WHERE role = 'owner' AND id != ?",
+        )
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+        if owner_count == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": { "code": "LAST_OWNER", "message": "Cannot delete the last owner account" } })),
+            ));
+        }
+    }
+
+    sqlx::query("DELETE FROM admin_users WHERE id = ?")
+        .bind(&id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+
+    let ip = client_ip(&headers);
+    write_audit(
+        pool,
+        &claims,
+        "user.delete",
+        &format!("admin_users/{email}"),
+        json!({ "id": id, "role": role, "_ip": ip }),
+    )
+    .await;
+
+    Ok(Json(json!({ "deleted": true })))
 }
 
 pub async fn get_audit_log(
