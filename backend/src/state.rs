@@ -25,6 +25,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub b2_auth_cache: Arc<RwLock<Option<(B2Auth, Instant)>>>,
     pub bootstrap_cache: Arc<RwLock<Option<CachedPacket>>>,
+    pub wa_engine: Arc<crate::services::wa_engine::WaEngineManager>,
 }
 
 impl AppState {

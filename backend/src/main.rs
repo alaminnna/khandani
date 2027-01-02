@@ -89,6 +89,7 @@ async fn main() {
         http_client: reqwest::Client::new(),
         b2_auth_cache: Arc::new(tokio::sync::RwLock::new(None)),
         bootstrap_cache: Arc::new(tokio::sync::RwLock::new(None)),
+        wa_engine: Arc::new(services::wa_engine::WaEngineManager::new()),
     };
 
     let origins: Vec<HeaderValue> = cfg

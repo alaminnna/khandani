@@ -12,8 +12,8 @@ use crate::{
     services::whatsapp::{
         build_order_template_vars, compute_rate_limit, compute_risk_score,
         dispatch_message_to_engine, is_opt_in_command, is_opt_out_command,
-        is_within_working_hours, match_auto_reply, normalize_wa_phone, open_session_blob,
-        render_template, resolve_wa_config, rotate_wa_engine_secret, seal_session_blob,
+        is_within_working_hours, match_auto_reply, normalize_wa_phone, render_template,
+        resolve_wa_config, rotate_wa_engine_secret, seal_session_blob,
         upsert_conversation_for_phone, HealthMetricsInput, RateLimitConfig,
     },
     state::AppState,
@@ -243,14 +243,18 @@ pub async fn request_qr(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let resp = call_engine_action(pool, &state, "/session/qr", json!({})).await?;
-    let qr = resp.get("qr_data").and_then(|v| v.as_str()).unwrap_or("");
-    let _ = sqlx::query("UPDATE wa_sessions SET status = 'qr_ready', qr_data = ?, last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
-        .bind(qr)
-        .execute(pool)
-        .await;
+    let qr_svg = state
+        .wa_engine
+        .start_qr_pairing(pool.clone())
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": { "code": "WA_QR_ERROR", "message": msg } })),
+            )
+        })?;
     write_wa_audit(pool, &claims, "wa_request_qr", "whatsapp/session", json!({})).await;
-    Ok(Json(resp))
+    Ok(Json(json!({ "qr_data": qr_svg, "status": "qr_ready" })))
 }
 
 #[derive(Deserialize)]
@@ -266,14 +270,18 @@ pub async fn request_pairing_code(
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let norm = normalize_wa_phone(&body.phone_number);
-    let resp = call_engine_action(pool, &state, "/session/pairing-code", json!({ "phone_number": norm })).await?;
-    let code = resp.get("pairing_code").and_then(|v| v.as_str()).unwrap_or("");
-    let _ = sqlx::query("UPDATE wa_sessions SET status = 'pairing_code', pairing_code = ?, last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
-        .bind(code)
-        .execute(pool)
-        .await;
+    let code = state
+        .wa_engine
+        .start_pairing_code(pool.clone(), norm.clone())
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": { "code": "WA_PAIR_ERROR", "message": msg } })),
+            )
+        })?;
     write_wa_audit(pool, &claims, "wa_request_pairing_code", "whatsapp/session", json!({ "phone": norm })).await;
-    Ok(Json(resp))
+    Ok(Json(json!({ "pairing_code": code, "status": "pairing_code" })))
 }
 
 pub async fn reconnect_session(
@@ -282,24 +290,18 @@ pub async fn reconnect_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let resolved = resolve_wa_config(pool, &state.config).await;
-
-    // Send decrypted saved state if available so engine restores without re-scan
-    let saved: Option<(Option<String>,)> = sqlx::query_as("SELECT encrypted_state FROM wa_sessions WHERE id = 'primary' LIMIT 1")
-        .fetch_optional(pool)
+    let qr_svg = state
+        .wa_engine
+        .start_qr_pairing(pool.clone())
         .await
-        .ok()
-        .flatten();
-    let restored_state = saved
-        .and_then(|(s,)| s)
-        .and_then(|env| open_session_blob(&env, &resolved.session_key));
-
-    let resp = call_engine_action(pool, &state, "/session/reconnect", json!({ "state": restored_state })).await?;
-    let _ = sqlx::query("UPDATE wa_sessions SET status = 'connecting', last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
-        .execute(pool)
-        .await;
+        .map_err(|msg| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": { "code": "WA_RECONNECT_ERROR", "message": msg } })),
+            )
+        })?;
     write_wa_audit(pool, &claims, "wa_reconnect", "whatsapp/session", json!({})).await;
-    Ok(Json(resp))
+    Ok(Json(json!({ "ok": true, "qr_data": qr_svg, "status": "qr_ready" })))
 }
 
 pub async fn logout_session(
@@ -308,14 +310,7 @@ pub async fn logout_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_owner_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let _ = call_engine_action(pool, &state, "/session/logout", json!({})).await;
-    sqlx::query(
-        "UPDATE wa_sessions SET status = 'logged_out', phone_number = NULL, display_name = NULL, \
-         qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
-    )
-    .execute(pool)
-    .await
-    .map_err(db_err)?;
+    state.wa_engine.logout(pool).await;
     write_wa_audit(pool, &claims, "wa_logout", "whatsapp/session", json!({})).await;
     Ok(Json(json!({ "logged_out": true })))
 }
@@ -551,10 +546,27 @@ pub async fn send_message(
     .await
     .map_err(db_err)?;
 
-    let dispatch = dispatch_message_to_engine(pool, &state.config, &msg_id).await;
-    let (status, error_reason) = match dispatch {
-        Ok(_) => ("sent", None),
-        Err(e) => ("queued", Some(e)),
+    let (status, error_reason) = match state.wa_engine.send_text(&phone_norm, body.body.trim()).await {
+        Ok(wa_id) => {
+            let _ = sqlx::query(
+                "UPDATE wa_messages SET status = 'sent', wa_message_id = ?, attempts = attempts + 1, error_reason = NULL, updated_at = NOW() WHERE id = ?",
+            )
+            .bind(&wa_id)
+            .bind(&msg_id)
+            .execute(pool)
+            .await;
+            ("sent", None)
+        }
+        Err(e) => {
+            let _ = sqlx::query(
+                "UPDATE wa_messages SET error_reason = ?, updated_at = NOW() WHERE id = ?",
+            )
+            .bind(&e)
+            .bind(&msg_id)
+            .execute(pool)
+            .await;
+            ("queued", Some(e))
+        }
     };
 
     Ok(Json(json!({
@@ -853,13 +865,41 @@ pub async fn retry_message(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT phone, body FROM wa_messages WHERE id = ? LIMIT 1")
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .map_err(db_err)?;
+    let Some((phone, body)) = row else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "code": "NOT_FOUND", "message": "Message not found" } })),
+        ));
+    };
     let _ = sqlx::query("UPDATE wa_messages SET status = 'queued', next_retry_at = NOW(), updated_at = NOW() WHERE id = ?")
         .bind(&id)
         .execute(pool)
         .await;
-    match dispatch_message_to_engine(pool, &state.config, &id).await {
-        Ok(v) => Ok(Json(v)),
-        Err(e) => Ok(Json(json!({ "status": "queued", "error_reason": e }))),
+    match state.wa_engine.send_text(&phone, &body).await {
+        Ok(wa_id) => {
+            let _ = sqlx::query(
+                "UPDATE wa_messages SET status = 'sent', wa_message_id = ?, attempts = attempts + 1, error_reason = NULL, updated_at = NOW() WHERE id = ?",
+            )
+            .bind(&wa_id)
+            .bind(&id)
+            .execute(pool)
+            .await;
+            Ok(Json(json!({ "status": "sent", "wa_message_id": wa_id })))
+        }
+        Err(e) => {
+            let _ = sqlx::query("UPDATE wa_messages SET error_reason = ?, updated_at = NOW() WHERE id = ?")
+                .bind(&e)
+                .bind(&id)
+                .execute(pool)
+                .await;
+            Ok(Json(json!({ "status": "queued", "error_reason": e })))
+        }
     }
 }
 
