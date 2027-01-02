@@ -529,24 +529,85 @@ pub async fn list_conversations(
     Ok(Json(json!(items)))
 }
 
+#[derive(Deserialize)]
+pub struct MessagesQuery {
+    pub limit: Option<i64>,
+    pub before: Option<String>,
+    pub paged: Option<bool>,
+}
+
 pub async fn get_conversation_messages(
     headers: HeaderMap,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<MessagesQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
 
-    let rows: Vec<(String, String, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>, i32, Option<String>, String)> =
-        sqlx::query_as(
-            "SELECT id, phone, direction, msg_type, body, media_url, order_id, order_number, event_key, \
-             status, error_reason, attempts, actor, CAST(created_at AS CHAR) \
-             FROM wa_messages WHERE conversation_id = ? ORDER BY created_at ASC LIMIT 200",
-        )
-        .bind(&id)
-        .fetch_all(pool)
-        .await
-        .map_err(db_err)?;
+    let paged = q.paged.unwrap_or(false) || q.limit.is_some() || q.before.is_some();
+    let limit = q.limit.unwrap_or(if paged { 30 } else { 200 }).clamp(10, 200);
+    let fetch_limit = if paged { limit + 1 } else { limit };
+
+    let before_cursor: Option<(String, String)> = if let Some(ref bid) = q.before {
+        let trimmed = bid.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            sqlx::query_as("SELECT CAST(created_at AS CHAR), id FROM wa_messages WHERE id = ? AND conversation_id = ? LIMIT 1")
+                .bind(trimmed)
+                .bind(&id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+        }
+    } else {
+        None
+    };
+
+    let mut rows: Vec<(String, String, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>, i32, Option<String>, String)> =
+        if let Some((ref cts, ref cid)) = before_cursor {
+            sqlx::query_as(
+                "SELECT id, phone, direction, msg_type, body, media_url, order_id, order_number, event_key, \
+                 status, error_reason, attempts, actor, CAST(created_at AS CHAR) \
+                 FROM wa_messages WHERE conversation_id = ? \
+                 AND (created_at < ? OR (created_at = ? AND id < ?)) \
+                 ORDER BY created_at DESC, id DESC LIMIT ?",
+            )
+            .bind(&id)
+            .bind(cts)
+            .bind(cts)
+            .bind(cid)
+            .bind(fetch_limit)
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)?
+        } else {
+            sqlx::query_as(
+                "SELECT id, phone, direction, msg_type, body, media_url, order_id, order_number, event_key, \
+                 status, error_reason, attempts, actor, CAST(created_at AS CHAR) \
+                 FROM wa_messages WHERE conversation_id = ? \
+                 ORDER BY created_at DESC, id DESC LIMIT ?",
+            )
+            .bind(&id)
+            .bind(fetch_limit)
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)?
+        };
+
+    let has_more = paged && rows.len() as i64 > limit;
+    if has_more {
+        rows.truncate(limit as usize);
+    }
+    rows.reverse();
+
+    let next_before = if has_more {
+        rows.first().map(|r| r.0.clone())
+    } else {
+        None
+    };
 
     let items: Vec<Value> = rows
         .into_iter()
@@ -569,7 +630,16 @@ pub async fn get_conversation_messages(
             })
         })
         .collect();
-    Ok(Json(json!(items)))
+
+    if paged {
+        Ok(Json(json!({
+            "items": items,
+            "has_more": has_more,
+            "next_before": next_before,
+        })))
+    } else {
+        Ok(Json(json!(items)))
+    }
 }
 
 pub async fn mark_conversation_read(

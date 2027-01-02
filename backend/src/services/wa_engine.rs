@@ -812,12 +812,25 @@ async fn handle_wa_event(
                     .map(|(i, n, c, _, _)| (Some(i.as_str()), Some(n.as_str()), Some(c.as_str())))
                     .unwrap_or((None, None, None));
 
+                let in_idemp = format!("in:{}:{}", msg.info.id, from_norm);
+                let already_in: Option<(String,)> = sqlx::query_as(
+                    "SELECT id FROM wa_messages WHERE idempotency_key = ? LIMIT 1",
+                )
+                .bind(&in_idemp)
+                .fetch_optional(&pool)
+                .await
+                .ok()
+                .flatten();
+                if already_in.is_some() {
+                    continue;
+                }
+
                 let conv_id =
                     upsert_conversation_for_phone(&pool, &from_norm, cname, oid, onum, Some(text), true).await;
                 let mid = format!("wam-{}", Uuid::new_v4().simple());
-                let _ = sqlx::query(
-                    "INSERT INTO wa_messages (id, conversation_id, phone, direction, msg_type, body, order_id, order_number, status) \
-                     VALUES (?, ?, ?, 'inbound', 'text', ?, ?, ?, 'delivered')",
+                let insert_res = sqlx::query(
+                    "INSERT INTO wa_messages (id, conversation_id, phone, direction, msg_type, body, order_id, order_number, status, idempotency_key) \
+                     VALUES (?, ?, ?, 'inbound', 'text', ?, ?, ?, 'delivered', ?)",
                 )
                 .bind(&mid)
                 .bind(&conv_id)
@@ -825,8 +838,12 @@ async fn handle_wa_event(
                 .bind(text)
                 .bind(oid)
                 .bind(onum)
+                .bind(&in_idemp)
                 .execute(&pool)
                 .await;
+                if insert_res.is_err() {
+                    continue;
+                }
 
                 if let Some(engine) = engine_for_flush.as_ref() {
                     engine.emit_event(
@@ -985,9 +1002,10 @@ async fn handle_wa_event(
                             Err(e) => ("failed", Some(e.to_string())),
                         };
                         let bot_mid = format!("wam-{}", Uuid::new_v4().simple());
+                        let bot_idemp = format!("bot-reply:{}", msg.info.id);
                         let _ = sqlx::query(
-                            "INSERT INTO wa_messages (id, conversation_id, phone, direction, msg_type, body, order_id, order_number, status, error_reason, actor) \
-                             VALUES (?, ?, ?, 'outbound', 'text', ?, ?, ?, ?, ?, 'auto-bot')",
+                            "INSERT INTO wa_messages (id, conversation_id, phone, direction, msg_type, body, order_id, order_number, status, error_reason, actor, idempotency_key) \
+                             VALUES (?, ?, ?, 'outbound', 'text', ?, ?, ?, ?, ?, 'auto-bot', ?)",
                         )
                         .bind(&bot_mid)
                         .bind(&conv_id)
@@ -997,8 +1015,15 @@ async fn handle_wa_event(
                         .bind(onum)
                         .bind(st)
                         .bind(err)
+                        .bind(&bot_idemp)
                         .execute(&pool)
                         .await;
+                        if let Some(engine) = engine_for_flush.as_ref() {
+                            engine.emit_event(
+                                "message",
+                                serde_json::json!({ "conversation_id": conv_id, "message_id": bot_mid, "direction": "outbound", "phone": from_norm }),
+                            );
+                        }
                     }
                 }
             }

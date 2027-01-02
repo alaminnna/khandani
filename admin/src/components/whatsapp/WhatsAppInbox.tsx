@@ -341,17 +341,98 @@ export function WhatsAppInbox({
     [rawConvs, convs, activeId, mobileView]
   );
 
+  const [olderMsgs, setOlderMsgs] = useState<WaMsg[]>([]);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [newMsgCount, setNewMsgCount] = useState(0);
+  const prevLatestLenRef = useRef(0);
+  const isPrependingRef = useRef(false);
+
   const {
-    data: messages = [],
+    data: latestPage,
     isLoading: msgsLoading,
     isError: msgsError,
     refetch: refetchMsgs,
   } = useQuery({
     queryKey: ['wa-msgs', active?.id],
-    queryFn: () => adminApi.getWaMessages(active!.id),
+    queryFn: () => adminApi.getWaMessagesPaged(active!.id, { limit: 30 }),
     enabled: Boolean(active?.id),
     refetchInterval: 10_000,
   });
+
+  // Reset older pagination state cleanly when switching conversations
+  useEffect(() => {
+    setOlderMsgs([]);
+    setHasMoreOlder(false);
+    setNextBefore(null);
+    setLoadingOlder(false);
+    setNewMsgCount(0);
+    prevLatestLenRef.current = 0;
+  }, [active?.id]);
+
+  // Sync hasMore/nextBefore from the initial latest page (only if user hasn't already loaded older pages)
+  useEffect(() => {
+    if (!latestPage) return;
+    if (olderMsgs.length === 0) {
+      setHasMoreOlder(Boolean(latestPage.has_more));
+      setNextBefore(latestPage.next_before ?? null);
+    }
+  }, [latestPage, olderMsgs.length]);
+
+  // Dedupe merged older + latest messages by id while preserving order
+  const messages: WaMsg[] = useMemo(() => {
+    const latest = latestPage?.items ?? [];
+    if (olderMsgs.length === 0) return latest;
+    const seen = new Set<string>();
+    const out: WaMsg[] = [];
+    for (const m of olderMsgs) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    for (const m of latest) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [olderMsgs, latestPage]);
+
+  const loadOlderMessages = async () => {
+    if (!active?.id || !hasMoreOlder || !nextBefore || loadingOlder) return;
+    const el = canvasRef.current;
+    const prevScrollHeight = el ? el.scrollHeight : 0;
+    const prevScrollTop = el ? el.scrollTop : 0;
+    setLoadingOlder(true);
+    isPrependingRef.current = true;
+    try {
+      const page = await adminApi.getWaMessagesPaged(active.id, {
+        limit: 30,
+        before: nextBefore,
+      });
+      setOlderMsgs((prev) => {
+        const seen = new Set<string>(page.items.map((x) => x.id));
+        return [...page.items, ...prev.filter((x) => !seen.has(x.id))];
+      });
+      setHasMoreOlder(Boolean(page.has_more));
+      setNextBefore(page.next_before ?? null);
+      requestAnimationFrame(() => {
+        const cur = canvasRef.current;
+        if (cur) {
+          cur.scrollTop = cur.scrollHeight - prevScrollHeight + prevScrollTop;
+        }
+        isPrependingRef.current = false;
+      });
+    } catch {
+      isPrependingRef.current = false;
+      toast.error(isEn ? 'Could not load older messages' : 'পুরোনো মেসেজ লোড করা যায়নি');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const { data: templates = [] } = useQuery({
     queryKey: ['wa-templates'],
@@ -377,22 +458,36 @@ export function WhatsAppInbox({
     el.scrollTo({ top: el.scrollHeight, behavior });
   };
 
+  // Snap to bottom when opening/switching threads
   useEffect(() => {
     if (messages.length === 0) return;
     const raf = requestAnimationFrame(() => {
       scrollCanvasToBottom('auto');
       setShowJumpPill(false);
+      setNewMsgCount(0);
     });
     return () => cancelAnimationFrame(raf);
   }, [active?.id]);
 
+  // Smart scroll on new latest messages: auto-scroll only if near bottom, else increment pill
   useEffect(() => {
-    if (messages.length === 0 || showJumpPill) return;
-    const raf = requestAnimationFrame(() => {
-      scrollCanvasToBottom('smooth');
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [messages.length]);
+    if (isPrependingRef.current) return;
+    const latestLen = latestPage?.items?.length ?? 0;
+    if (latestLen === 0) return;
+    const prevLen = prevLatestLenRef.current;
+    prevLatestLenRef.current = latestLen;
+    if (prevLen === 0) {
+      requestAnimationFrame(() => scrollCanvasToBottom('auto'));
+      return;
+    }
+    if (latestLen > prevLen) {
+      if (showJumpPill) {
+        setNewMsgCount((c) => c + (latestLen - prevLen));
+      } else {
+        requestAnimationFrame(() => scrollCanvasToBottom('smooth'));
+      }
+    }
+  }, [latestPage?.items?.length, showJumpPill]);
 
   const sendMut = useMutation({
     mutationFn: () =>
@@ -785,10 +880,37 @@ export function WhatsAppInbox({
                   onScroll={(e) => {
                     const el = e.currentTarget;
                     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-                    setShowJumpPill(dist > 140);
+                    const scrolledUp = dist > 140;
+                    setShowJumpPill(scrolledUp);
+                    if (!scrolledUp) setNewMsgCount(0);
+                    if (el.scrollTop < 80 && hasMoreOlder && !loadingOlder && !msgsLoading) {
+                      void loadOlderMessages();
+                    }
                   }}
                   className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-2.5 overscroll-contain"
                 >
+                  {!msgsLoading && messages.length > 0 && (
+                    <div className="flex justify-center pb-1">
+                      {loadingOlder ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#e9e1d2] dark:bg-[#1e2d26] px-3 py-1 text-[10px] font-semibold text-[#5a5343] dark:text-[#b7c4bc]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          {isEn ? 'Loading older messages…' : 'পুরোনো মেসেজ লোড হচ্ছে…'}
+                        </span>
+                      ) : hasMoreOlder ? (
+                        <button
+                          type="button"
+                          onClick={() => void loadOlderMessages()}
+                          className="rounded-full border border-[#d8cfbe] dark:border-[#2a3b33] bg-white/80 dark:bg-[#1a2721] px-3 py-1 text-[10px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          {isEn ? 'Load older messages' : 'আরো পুরোনো মেসেজ দেখুন'}
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground/75">
+                          {isEn ? 'Beginning of conversation' : 'চ্যাটের শুরু'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 {msgsLoading ? (
                   <div className="space-y-3 py-6">
                     <Skeleton className="h-12 w-2/3 rounded-2xl" />
@@ -937,12 +1059,21 @@ export function WhatsAppInbox({
                 {showJumpPill && (
                   <button
                     type="button"
-                    onClick={() => scrollCanvasToBottom('smooth')}
+                    onClick={() => {
+                      setNewMsgCount(0);
+                      scrollCanvasToBottom('smooth');
+                    }}
                     aria-label={isEn ? 'Jump to latest' : 'সর্বশেষ মেসেজে যান'}
                     className="absolute bottom-3 right-4 z-10 inline-flex items-center gap-1 rounded-full bg-[#0d4a36] px-3 py-1.5 text-[11px] font-bold text-[#faf7f0] shadow-lg hover:bg-[#093829] active:scale-95 transition-transform"
                   >
                     <ArrowDown className="h-3.5 w-3.5" />
-                    {isEn ? 'Latest' : 'নিচে যান'}
+                    {newMsgCount > 0
+                      ? isEn
+                        ? `${newMsgCount} new`
+                        : `${formatCount(newMsgCount, false)} নতুন`
+                      : isEn
+                      ? 'Latest'
+                      : 'নিচে যান'}
                   </button>
                 )}
               </div>

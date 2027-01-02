@@ -653,6 +653,30 @@ export const adminApi = {
         created_at: string;
       }>
     >(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/messages`),
+  getWaMessagesPaged: (convId: string, opts?: { limit?: number; before?: string }) => {
+    const p = new URLSearchParams({ paged: '1', limit: String(opts?.limit ?? 30) });
+    if (opts?.before) p.set('before', opts.before);
+    return request<{
+      items: Array<{
+        id: string;
+        phone: string;
+        direction: 'inbound' | 'outbound';
+        msg_type: string;
+        body: string;
+        media_url: string | null;
+        order_id: string | null;
+        order_number: string | null;
+        event_key: string | null;
+        status: string;
+        error_reason: string | null;
+        attempts: number;
+        actor: string | null;
+        created_at: string;
+      }>;
+      has_more: boolean;
+      next_before: string | null;
+    }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/messages?${p.toString()}`);
+  },
   markWaRead: (convId: string) =>
     request<{ ok: boolean }>(`/admin/whatsapp/conversations/${encodeURIComponent(convId)}/read`, { method: 'POST' }),
   resolveWaConversation: (convId: string) =>
