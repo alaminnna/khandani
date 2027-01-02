@@ -1,0 +1,17 @@
+# One-Command Self-Host Setup for Oracle Cloud Always Free ARM VM ($0/mo) or $3–5/mo VPS
+services:
+  wa-engine:
+    image: ghcr.io/alaminnna/khandani-wa-engine:latest
+    container_name: khandani-wa-engine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8089:8089"
+    environment:
+      - BIND_ADDR=127.0.0.1:8089
+      - KHANDANI_WEBHOOK_URL=https://khandani.onrender.com/api/v1/whatsapp/engine/webhook
+      - SQLITE_PATH=/data/whatsapp.db
+    volumes:
+      - wa_data:/data
+
+volumes:
+  wa_data:

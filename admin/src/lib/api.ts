@@ -512,15 +512,20 @@ export const adminApi = {
       last_error: string | null;
       has_saved_state: boolean;
     }>('/admin/whatsapp/session'),
-  requestWaQr: () => request<{ qr_data?: string }>('/admin/whatsapp/session/qr', { method: 'POST' }),
+  requestWaQr: () =>
+    request<{ qr_data?: string }>('/admin/whatsapp/session/qr', { method: 'POST', silent: true }),
   requestWaPairingCode: (phone_number: string) =>
     request<{ pairing_code?: string }>('/admin/whatsapp/session/pairing-code', {
       method: 'POST',
       body: { phone_number },
+      silent: true,
     }),
-  reconnectWaSession: () => request<{ ok?: boolean }>('/admin/whatsapp/session/reconnect', { method: 'POST' }),
-  logoutWaSession: () => request<{ logged_out: boolean }>('/admin/whatsapp/session/logout', { method: 'POST' }),
-  rotateWaSecret: () => request<{ rotated: boolean }>('/admin/whatsapp/secrets/rotate', { method: 'POST' }),
+  reconnectWaSession: () =>
+    request<{ ok?: boolean }>('/admin/whatsapp/session/reconnect', { method: 'POST', silent: true }),
+  logoutWaSession: () =>
+    request<{ logged_out: boolean }>('/admin/whatsapp/session/logout', { method: 'POST', silent: true }),
+  rotateWaSecret: () =>
+    request<{ rotated: boolean }>('/admin/whatsapp/secrets/rotate', { method: 'POST', silent: true }),
   getWaConversations: (params?: { search?: string; filter?: string }) => {
     const q = new URLSearchParams();
     if (params?.search) q.set('search', params.search);
@@ -579,7 +584,7 @@ export const adminApi = {
   }) =>
     request<{ id: string; conversation_id: string; status: string; error_reason?: string | null }>(
       '/admin/whatsapp/send',
-      { method: 'POST', body: payload }
+      { method: 'POST', body: payload, silent: true }
     ),
   getWaTemplates: () =>
     request<

@@ -1,0 +1,17 @@
+# One-Click Render Blueprint for Khandani WhatsApp Engine (Singapore region)
+# NOTE: Render does NOT offer free background workers (minimum plan: starter, always-on).
+# Secrets are auto-read from the shared DB table `wa_runtime_config` (no manual secret copy).
+services:
+  - type: pserv
+    name: khandani-wa-engine
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./whatsapp-engine/Dockerfile
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: khandani-db
+          property: connectionString
+      - key: BIND_ADDR
+        value: 0.0.0.0:8089

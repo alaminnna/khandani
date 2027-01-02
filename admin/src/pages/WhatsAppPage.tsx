@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -179,6 +179,9 @@ export default function WhatsAppPage() {
 function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: boolean; onRefresh: () => void }) {
   const qc = useQueryClient();
   const [pairingPhone, setPairingPhone] = useState('');
+  const [phoneErr, setPhoneErr] = useState('');
+  const [engineErr, setEngineErr] = useState('');
+  const [qrCountdown, setQrCountdown] = useState(0);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState('');
 
@@ -188,47 +191,74 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
     refetchInterval: 10_000,
   });
 
+  useEffect(() => {
+    if (qrCountdown <= 0) return;
+    const t = setTimeout(() => setQrCountdown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [qrCountdown]);
+
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['wa-session'] });
     onRefresh();
   };
 
+  const showEngineError = (e: unknown) => {
+    const msg =
+      e instanceof Error
+        ? e.message
+        : isEn
+        ? 'WhatsApp engine is offline or starting.'
+        : 'হোয়াটসঅ্যাপ ইঞ্জিন অফলাইন বা চালু হচ্ছে।';
+    setEngineErr(msg);
+    toast.error(msg, { id: 'wa-engine-err' });
+  };
+
   const qrMut = useMutation({
     mutationFn: adminApi.requestWaQr,
+    onMutate: () => setEngineErr(''),
     onSuccess: () => {
-      toast.success(isEn ? 'QR requested from engine' : 'ইঞ্জিন থেকে QR অনুরোধ করা হয়েছে');
+      setQrCountdown(60);
+      toast.success(isEn ? 'QR ready — scan within 60s' : 'QR প্রস্তুত — ৬০ সেকেন্ডের মধ্যে স্ক্যান করুন', {
+        id: 'wa-qr-ok',
+      });
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: showEngineError,
   });
 
   const pairMut = useMutation({
-    mutationFn: () => adminApi.requestWaPairingCode(pairingPhone),
+    mutationFn: () => adminApi.requestWaPairingCode(pairingPhone.replace(/[^\d+]/g, '')),
+    onMutate: () => {
+      setEngineErr('');
+      setPhoneErr('');
+    },
     onSuccess: () => {
-      toast.success(isEn ? 'Pairing code generated' : 'পেয়ারিং কোড তৈরি হয়েছে');
+      toast.success(isEn ? 'Pairing code generated' : 'পেয়ারিং কোড তৈরি হয়েছে', { id: 'wa-pair-ok' });
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: showEngineError,
   });
 
   const reconnectMut = useMutation({
     mutationFn: adminApi.reconnectWaSession,
+    onMutate: () => setEngineErr(''),
     onSuccess: () => {
-      toast.success(isEn ? 'Reconnect triggered' : 'পুনরায় সংযোগ শুরু হয়েছে');
+      toast.success(isEn ? 'Reconnect triggered' : 'পুনরায় সংযোগ শুরু হয়েছে', { id: 'wa-reconnect-ok' });
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: showEngineError,
   });
 
   const logoutMut = useMutation({
     mutationFn: adminApi.logoutWaSession,
     onSuccess: () => {
-      toast.success(isEn ? 'WhatsApp session logged out' : 'হোয়াটসঅ্যাপ সেশন লগআউট হয়েছে');
+      toast.success(isEn ? 'WhatsApp session logged out' : 'হোয়াটসঅ্যাপ সেশন লগআউট হয়েছে', { id: 'wa-logout-ok' });
       setLogoutOpen(false);
       setConfirmLogout('');
+      setQrCountdown(0);
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: showEngineError,
   });
 
   const rotateMut = useMutation({
@@ -237,12 +267,27 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
       toast.success(
         isEn
           ? 'Engine secret rotated in DB (no env changes needed)'
-          : 'ইঞ্জিন সিক্রেট ডাটাবেজে রোটেশন হয়েছে'
+          : 'ইঞ্জিন সিক্রেট ডাটাবেজে রোটেশন হয়েছে',
+        { id: 'wa-rotate-ok' }
       );
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: showEngineError,
   });
+
+  const handleRequestPairing = () => {
+    const cleaned = pairingPhone.replace(/[\s-]/g, '');
+    if (!/^(\+?88)?01[3-9]\d{8}$/.test(cleaned)) {
+      setPhoneErr(
+        isEn
+          ? 'Enter a valid Bangladesh mobile number (e.g. 017XXXXXXXX)'
+          : 'সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন 017XXXXXXXX)'
+      );
+      return;
+    }
+    setPhoneErr('');
+    pairMut.mutate();
+  };
 
   if (isLoading) return <Skeleton className="h-48 w-full rounded-2xl" />;
 
@@ -342,18 +387,34 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
           <QrCode className="h-5 w-5 text-primary" />
           {isEn ? 'Pair Device (QR or Phone Code)' : 'ডিভাইস যুক্ত করুন (QR / কোড)'}
         </h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => qrMut.mutate()} disabled={qrMut.isPending}>
             {qrMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-            {isEn ? 'Generate QR Code' : 'QR কোড তৈরি করুন'}
+            {qrCountdown > 0
+              ? isEn
+                ? `Refresh QR (${qrCountdown}s)`
+                : `QR রিফ্রেশ (${qrCountdown}s)`
+              : isEn
+              ? 'Generate QR Code'
+              : 'QR কোড তৈরি করুন'}
           </Button>
         </div>
+        {engineErr && (
+          <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            {engineErr}
+          </p>
+        )}
         {session?.qr_data && (
-          <div className="rounded-xl border border-border bg-white p-4 text-center">
+          <div className="rounded-xl border border-border bg-white p-4 text-center space-y-2">
             {session.qr_data.startsWith('data:image') ? (
               <img src={session.qr_data} alt="WhatsApp QR" className="mx-auto h-48 w-48" />
             ) : (
               <p className="font-mono text-[10px] break-all text-black">{session.qr_data}</p>
+            )}
+            {qrCountdown > 0 && (
+              <p className="text-[11px] text-zinc-600 tabular-nums">
+                {isEn ? `Expires in ${qrCountdown}s` : `${qrCountdown} সেকেন্ডে মেয়াদ শেষ`}
+              </p>
             )}
           </div>
         )}
@@ -362,19 +423,23 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
           <div className="flex gap-2">
             <Input
               value={pairingPhone}
-              onChange={(e) => setPairingPhone(e.target.value)}
+              onChange={(e) => {
+                setPairingPhone(e.target.value);
+                if (phoneErr) setPhoneErr('');
+              }}
               placeholder="017XXXXXXXX"
             />
             <Button
               size="sm"
               variant="outline"
               disabled={!pairingPhone.trim() || pairMut.isPending}
-              onClick={() => pairMut.mutate()}
+              onClick={handleRequestPairing}
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              {pairMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
               {isEn ? 'Get Code' : 'কোড নিন'}
             </Button>
           </div>
+          {phoneErr && <p className="text-xs text-red-600 dark:text-red-400">{phoneErr}</p>}
           {session?.pairing_code && (
             <p className="rounded-lg bg-muted p-3 text-center font-mono text-lg font-extrabold tracking-widest">
               {session.pairing_code}
