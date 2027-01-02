@@ -344,6 +344,10 @@ export default function ProductWizardPage() {
           const cmp = Number(v.compare_at_bdt);
           if (Number.isNaN(cmp) || cmp < 0) {
             errs[`variant_${idx}_compare`] = isEn ? 'Regular price must be numeric' : 'রেগুলার দাম সংখ্যায় লিখুন';
+          } else if (!Number.isNaN(price) && price > 0 && cmp <= price) {
+            errs[`variant_${idx}_compare`] = isEn
+              ? 'Regular price must be greater than sale price'
+              : 'রেগুলার দাম বিক্রয় মূল্যের চেয়ে বেশি হতে হবে';
           }
         }
         const stock = Number(v.stock);

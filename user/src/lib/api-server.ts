@@ -171,17 +171,18 @@ export async function getActiveProducts(params?: {
 export const getProductBySlug = cache(async (slug: string): Promise<ProductPacket | null> => {
   if (!USE_MOCKS) {
     try {
-      return await serverFetch<ProductPacket>(
-        `/products/${encodeURIComponent(slug)}/packet`,
-        ['products', `product-${slug}`],
-        5
-      );
+      const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/packet`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 404) return null;
+      if (res.ok) return (await res.json()) as ProductPacket;
     } catch {
-      // Fallback to cached bootstrap snapshot
+      // Network error — fall back to fresh bootstrap below
     }
   }
-  const all = await getActiveProducts();
-  const product = all.find((p) => p.slug === slug);
+  const { products } = await getBootstrapFresh();
+  const product = products.find((p) => p.slug === slug);
   if (!product) return null;
-  return { product, related: all.filter((p) => p.id !== product.id).slice(0, 4) };
+  return { product, related: products.filter((p) => p.id !== product.id).slice(0, 4) };
 });

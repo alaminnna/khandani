@@ -3321,7 +3321,7 @@ pub async fn upload_media(
 
     let id = format!("media-{}", uuid::Uuid::new_v4().simple());
     let cdn_base = state.config.b2_public_cdn_base.trim();
-    let public_url = if cdn_base.is_empty() || cdn_base.contains("backblazeb2.com") {
+    let public_url = if cdn_base.is_empty() || cdn_base.contains("backblazeb2.com") || cdn_base.contains("r2.dev") {
         let origin = state
             .config
             .server_urls

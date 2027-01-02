@@ -9,7 +9,7 @@ import { JsonLd } from '@/components/JsonLd';
 import { calculateDeliveryQuote, estimateVariantWeightKg } from '@/lib/delivery';
 
 export const runtime = 'edge';
-export const revalidate = 5;
+export const dynamic = 'force-dynamic';
 export const dynamicParams = true;
 
 export async function generateMetadata({

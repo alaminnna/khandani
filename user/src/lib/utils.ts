@@ -21,7 +21,19 @@ export function assetUrl(path: string | null | undefined): string {
   if (!path) return '/images/202611181035_product-1l-card.png';
   const trimmed = path.trim();
   if (!trimmed) return '/images/202611181035_product-1l-card.png';
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    try {
+      const u = new URL(trimmed);
+      if (u.hostname.endsWith('.r2.dev')) {
+        const filename = u.pathname.split('/').filter(Boolean).pop();
+        if (filename) return `${API_BASE}/media/${encodeURIComponent(filename)}`;
+      }
+    } catch {
+      // fall through
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith('data:')) {
     return trimmed;
   }
   const clean = trimmed.replace(/^\/+/, '');

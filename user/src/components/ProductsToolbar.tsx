@@ -28,14 +28,26 @@ export function ProductsToolbar({
     setQuery(initialSearch);
   }, [initialSearch]);
 
-  const pushParams = (next: { search?: string; category?: string; sort?: string }) => {
+  const pushParams = (next: { search?: string; category?: string; sort?: string }, replace = false) => {
     const sp = new URLSearchParams();
     if (next.search?.trim()) sp.set('search', next.search.trim());
     if (next.category) sp.set('category', next.category);
     if (next.sort) sp.set('sort', next.sort);
     const qs = sp.toString();
-    router.push(qs ? `/products?${qs}` : '/products');
+    const url = qs ? `/products?${qs}` : '/products';
+    if (replace) router.replace(url);
+    else router.push(url);
   };
+
+  useEffect(() => {
+    const q = query.trim();
+    const init = initialSearch.trim();
+    if (q === init) return;
+    const t = window.setTimeout(() => {
+      pushParams({ search: query, category: initialCategory, sort: initialSort }, true);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
