@@ -13,8 +13,8 @@ use crate::{
         build_order_template_vars, compute_rate_limit, compute_risk_score,
         dispatch_message_to_engine, is_opt_in_command, is_opt_out_command,
         is_within_working_hours, match_auto_reply, normalize_wa_phone, open_session_blob,
-        render_template, seal_session_blob, upsert_conversation_for_phone, HealthMetricsInput,
-        RateLimitConfig,
+        render_template, resolve_wa_config, rotate_wa_engine_secret, seal_session_blob,
+        upsert_conversation_for_phone, HealthMetricsInput, RateLimitConfig,
     },
     state::AppState,
 };
@@ -195,34 +195,30 @@ pub async fn get_session(
 }
 
 async fn call_engine_action(
+    pool: &sqlx::MySqlPool,
     state: &AppState,
     path: &str,
     body: Value,
 ) -> Result<Value, (StatusCode, Json<Value>)> {
-    if state.config.wa_engine_url.trim().is_empty() {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({
-                "error": {
-                    "code": "WA_ENGINE_NOT_CONFIGURED",
-                    "message": "WA_ENGINE_URL is not set. Deploy the oxidezap/whatsapp-rust engine worker and set WA_ENGINE_URL + WA_ENGINE_SECRET on Render."
-                }
-            })),
-        ));
-    }
-    let url = format!("{}{}", state.config.wa_engine_url.trim_end_matches('/'), path);
+    let resolved = resolve_wa_config(pool, &state.config).await;
+    let url = format!("{}{}", resolved.engine_url.trim_end_matches('/'), path);
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(8))
         .build()
         .map_err(db_err)?;
     let mut req = client.post(&url).json(&body);
-    if !state.config.wa_engine_secret.is_empty() {
-        req = req.header("X-WA-Engine-Secret", &state.config.wa_engine_secret);
+    if !resolved.engine_secret.is_empty() {
+        req = req.header("X-WA-Engine-Secret", &resolved.engine_secret);
     }
-    let resp = req.send().await.map_err(|e| {
+    let resp = req.send().await.map_err(|_e| {
         (
             StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": { "code": "WA_ENGINE_UNREACHABLE", "message": e.to_string() } })),
+            Json(json!({
+                "error": {
+                    "code": "WA_ENGINE_OFFLINE",
+                    "message": "WhatsApp engine service is starting or offline. Messages are safely queued and will retry automatically."
+                }
+            })),
         )
     })?;
     let status = resp.status();
@@ -247,7 +243,7 @@ pub async fn request_qr(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    let resp = call_engine_action(&state, "/session/qr", json!({})).await?;
+    let resp = call_engine_action(pool, &state, "/session/qr", json!({})).await?;
     let qr = resp.get("qr_data").and_then(|v| v.as_str()).unwrap_or("");
     let _ = sqlx::query("UPDATE wa_sessions SET status = 'qr_ready', qr_data = ?, last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
         .bind(qr)
@@ -270,7 +266,7 @@ pub async fn request_pairing_code(
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
     let norm = normalize_wa_phone(&body.phone_number);
-    let resp = call_engine_action(&state, "/session/pairing-code", json!({ "phone_number": norm })).await?;
+    let resp = call_engine_action(pool, &state, "/session/pairing-code", json!({ "phone_number": norm })).await?;
     let code = resp.get("pairing_code").and_then(|v| v.as_str()).unwrap_or("");
     let _ = sqlx::query("UPDATE wa_sessions SET status = 'pairing_code', pairing_code = ?, last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
         .bind(code)
@@ -286,6 +282,7 @@ pub async fn reconnect_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
+    let resolved = resolve_wa_config(pool, &state.config).await;
 
     // Send decrypted saved state if available so engine restores without re-scan
     let saved: Option<(Option<String>,)> = sqlx::query_as("SELECT encrypted_state FROM wa_sessions WHERE id = 'primary' LIMIT 1")
@@ -295,9 +292,9 @@ pub async fn reconnect_session(
         .flatten();
     let restored_state = saved
         .and_then(|(s,)| s)
-        .and_then(|env| open_session_blob(&env, &state.config.wa_session_key));
+        .and_then(|env| open_session_blob(&env, &resolved.session_key));
 
-    let resp = call_engine_action(&state, "/session/reconnect", json!({ "state": restored_state })).await?;
+    let resp = call_engine_action(pool, &state, "/session/reconnect", json!({ "state": restored_state })).await?;
     let _ = sqlx::query("UPDATE wa_sessions SET status = 'connecting', last_error = NULL, updated_at = NOW() WHERE id = 'primary'")
         .execute(pool)
         .await;
@@ -311,9 +308,7 @@ pub async fn logout_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_owner_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    if !state.config.wa_engine_url.is_empty() {
-        let _ = call_engine_action(&state, "/session/logout", json!({})).await;
-    }
+    let _ = call_engine_action(pool, &state, "/session/logout", json!({})).await;
     sqlx::query(
         "UPDATE wa_sessions SET status = 'logged_out', phone_number = NULL, display_name = NULL, \
          qr_data = NULL, pairing_code = NULL, encrypted_state = NULL, updated_at = NOW() WHERE id = 'primary'",
@@ -323,6 +318,17 @@ pub async fn logout_session(
     .map_err(db_err)?;
     write_wa_audit(pool, &claims, "wa_logout", "whatsapp/session", json!({})).await;
     Ok(Json(json!({ "logged_out": true })))
+}
+
+pub async fn rotate_secret(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_owner_admin(&headers, &state.config.jwt_secret)?;
+    let pool = require_pool(&state)?;
+    rotate_wa_engine_secret(pool).await.map_err(db_err)?;
+    write_wa_audit(pool, &claims, "wa_rotate_engine_secret", "whatsapp/runtime", json!({})).await;
+    Ok(Json(json!({ "rotated": true })))
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,26 +1098,27 @@ pub async fn engine_webhook(
     State(state): State<AppState>,
     Json(p): Json<EngineWebhookPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !state.config.wa_engine_secret.is_empty() {
+    let pool = require_pool(&state)?;
+    let resolved = resolve_wa_config(pool, &state.config).await;
+    if !resolved.engine_secret.is_empty() {
         let provided = headers
             .get("x-wa-engine-secret")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if provided != state.config.wa_engine_secret {
+        if provided != resolved.engine_secret {
             return Err((
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "error": { "code": "UNAUTHORIZED", "message": "Invalid engine secret" } })),
             ));
         }
     }
-    let pool = require_pool(&state)?;
 
     match p.event.as_str() {
         "session" => {
             let sealed = p
                 .encrypted_state_plain
                 .as_deref()
-                .map(|raw| seal_session_blob(raw, &state.config.wa_session_key));
+                .map(|raw| seal_session_blob(raw, &resolved.session_key));
             let _ = sqlx::query(
                 "UPDATE wa_sessions SET \
                  status = COALESCE(?, status), \

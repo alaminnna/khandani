@@ -114,20 +114,20 @@ export default function WhatsAppPage() {
         </div>
       </div>
 
-      {/* Disconnected / Engine Notice */}
-      {summary && !summary.engine_configured && (
+      {/* Disconnected / Queue Protection Notice */}
+      {summary && summary.status !== 'connected' && (
         <Card className="border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="text-xs space-y-1">
             <p className="font-bold text-foreground">
               {isEn
-                ? 'WhatsApp Engine Worker Not Configured (WA_ENGINE_URL missing)'
-                : 'হোয়াটসঅ্যাপ ইঞ্জিন ওয়ার্কার সেট করা হয়নি (WA_ENGINE_URL নেই)'}
+                ? 'WhatsApp Engine Not Connected — Messages Queued Safely'
+                : 'হোয়াটসঅ্যাপ ইঞ্জিন সংযুক্ত নয় — মেসেজ নিরাপদে কিউতে আছে'}
             </p>
             <p className="text-muted-foreground">
               {isEn
-                ? 'Order messages and manual sends are safely queued in the database and will NEVER show fake "sent" success. Deploy the separate oxidezap/whatsapp-rust worker (see whatsapp-engine/README.md) and set WA_ENGINE_URL + WA_ENGINE_SECRET on Render.'
-                : 'সব অর্ডার মেসেজ ডাটাবেজে নিরাপদে কিউ হয়ে থাকবে এবং কখনো ভুয়া "sent" দেখাবে না। আলাদা oxidezap/whatsapp-rust ওয়ার্কার ডিপ্লয় করে Render-এ WA_ENGINE_URL + WA_ENGINE_SECRET সেট করুন।'}
+                ? 'Secrets and session keys are auto-generated and encrypted in the database automatically (no manual setup required). Once the engine worker is live and paired via QR below, queued messages retry automatically — nothing is marked "sent" prematurely.'
+                : 'সিক্রেট ও সেশন কী ডাটাবেজে স্বয়ংক্রিয়ভাবে এনক্রিপ্ট করে সংরক্ষিত হয় (কোনো ম্যানুয়াল সেটআপ লাগে না)। নিচে QR স্ক্যান করে যুক্ত করলে কিউতে থাকা মেসেজ স্বয়ংক্রিয়ভাবে পাঠানো হবে।'}
             </p>
           </div>
         </Card>
@@ -231,6 +231,19 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
+  const rotateMut = useMutation({
+    mutationFn: adminApi.rotateWaSecret,
+    onSuccess: () => {
+      toast.success(
+        isEn
+          ? 'Engine secret rotated in DB (no env changes needed)'
+          : 'ইঞ্জিন সিক্রেট ডাটাবেজে রোটেশন হয়েছে'
+      );
+      invalidate();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
   if (isLoading) return <Skeleton className="h-48 w-full rounded-2xl" />;
 
   return (
@@ -305,10 +318,21 @@ function ConnectionTab({ isEn, isOwner, onRefresh }: { isEn: boolean; isOwner: b
             {isEn ? 'Reconnect' : 'পুনরায় সংযোগ'}
           </Button>
           {isOwner && (
-            <Button size="sm" variant="destructive" onClick={() => setLogoutOpen(true)}>
-              <LogOut className="h-3.5 w-3.5" />
-              {isEn ? 'Logout Session' : 'সেশন লগআউট'}
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => rotateMut.mutate()}
+                disabled={rotateMut.isPending}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {isEn ? 'Rotate Secret' : 'সিক্রেট পরিবর্তন'}
+              </Button>
+              <Button size="sm" variant="destructive" onClick={() => setLogoutOpen(true)}>
+                <LogOut className="h-3.5 w-3.5" />
+                {isEn ? 'Logout Session' : 'সেশন লগআউট'}
+              </Button>
+            </>
           )}
         </div>
       </Card>

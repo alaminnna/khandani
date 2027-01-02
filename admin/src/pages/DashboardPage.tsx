@@ -440,6 +440,7 @@ function WhatsAppDashboardWidget({ isEn }: { isEn: boolean }) {
     queryKey: ['wa-summary'],
     queryFn: adminApi.getWaSummary,
     staleTime: 60_000,
+    retry: false,
   });
 
   if (!data) return null;
@@ -473,7 +474,7 @@ function WhatsAppDashboardWidget({ isEn }: { isEn: boolean }) {
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground font-mono">
-          {data.phone_number || (data.engine_configured ? (isEn ? 'Not paired' : 'পেয়ার করা হয়নি') : (isEn ? 'Engine not configured (WA_ENGINE_URL)' : 'ইঞ্জিন সেট করা হয়নি'))}
+          {data.phone_number || (isEn ? 'Not paired — open WhatsApp to scan QR' : 'পেয়ার করা হয়নি — QR স্ক্যান করুন')}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-4 text-center text-xs tabular-nums">

@@ -520,6 +520,7 @@ export const adminApi = {
     }),
   reconnectWaSession: () => request<{ ok?: boolean }>('/admin/whatsapp/session/reconnect', { method: 'POST' }),
   logoutWaSession: () => request<{ logged_out: boolean }>('/admin/whatsapp/session/logout', { method: 'POST' }),
+  rotateWaSecret: () => request<{ rotated: boolean }>('/admin/whatsapp/secrets/rotate', { method: 'POST' }),
   getWaConversations: (params?: { search?: string; filter?: string }) => {
     const q = new URLSearchParams();
     if (params?.search) q.set('search', params.search);

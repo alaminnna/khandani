@@ -7,6 +7,92 @@ use uuid::Uuid;
 
 use crate::config::Config;
 
+pub const DEFAULT_INTERNAL_ENGINE_URL: &str = "http://127.0.0.1:8089";
+
+/// Resolved runtime config: env overrides if present, otherwise auto-generated
+/// secrets persisted in DB and internal localhost engine URL. Zero manual env required.
+#[derive(Clone, Debug)]
+pub struct ResolvedWaConfig {
+    pub engine_url: String,
+    pub engine_secret: String,
+    pub session_key: String,
+    pub source: &'static str,
+}
+
+pub async fn resolve_wa_config(pool: &MySqlPool, cfg: &Config) -> ResolvedWaConfig {
+    let db_row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT engine_url, engine_secret, session_key FROM wa_runtime_config WHERE id = 'default' LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+
+    let (db_url, db_secret, db_key) = db_row.unwrap_or((None, None, None));
+
+    let engine_url = if !cfg.wa_engine_url.trim().is_empty() {
+        cfg.wa_engine_url.trim().to_string()
+    } else if let Some(u) = db_url.filter(|s| !s.trim().is_empty()) {
+        u
+    } else {
+        DEFAULT_INTERNAL_ENGINE_URL.to_string()
+    };
+
+    let (engine_secret, secret_from_db) = if !cfg.wa_engine_secret.trim().is_empty() {
+        (cfg.wa_engine_secret.clone(), false)
+    } else if let Some(s) = db_secret.filter(|s| !s.trim().is_empty()) {
+        (s, true)
+    } else {
+        (format!("wae_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()), true)
+    };
+
+    let (session_key, key_from_db) = if !cfg.wa_session_key.trim().is_empty() && cfg.wa_session_key != cfg.jwt_secret {
+        (cfg.wa_session_key.clone(), false)
+    } else if let Some(k) = db_key.filter(|s| !s.trim().is_empty()) {
+        (k, true)
+    } else {
+        (format!("was_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()), true)
+    };
+
+    // Persist any auto-generated values safely (never logged)
+    if secret_from_db || key_from_db {
+        let _ = sqlx::query(
+            "INSERT INTO wa_runtime_config (id, engine_url, engine_secret, session_key, updated_at) \
+             VALUES ('default', ?, ?, ?, NOW()) \
+             ON DUPLICATE KEY UPDATE \
+               engine_secret = COALESCE(NULLIF(engine_secret, ''), VALUES(engine_secret)), \
+               session_key = COALESCE(NULLIF(session_key, ''), VALUES(session_key))",
+        )
+        .bind(&engine_url)
+        .bind(&engine_secret)
+        .bind(&session_key)
+        .execute(pool)
+        .await;
+    }
+
+    ResolvedWaConfig {
+        engine_url,
+        engine_secret,
+        session_key,
+        source: if !cfg.wa_engine_url.trim().is_empty() { "env" } else { "auto_db" },
+    }
+}
+
+pub async fn rotate_wa_engine_secret(pool: &MySqlPool) -> Result<(), String> {
+    let new_secret = format!("wae_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    sqlx::query(
+        "INSERT INTO wa_runtime_config (id, engine_url, engine_secret, updated_at) \
+         VALUES ('default', ?, ?, NOW()) \
+         ON DUPLICATE KEY UPDATE engine_secret = VALUES(engine_secret), updated_at = NOW()",
+    )
+    .bind(DEFAULT_INTERNAL_ENGINE_URL)
+    .bind(&new_secret)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub const DEFAULT_WA_EVENTS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "placed",
@@ -412,6 +498,13 @@ pub fn match_auto_reply(text: &str, order_status_reply: Option<String>) -> Optio
 
 pub async fn ensure_wa_schema_and_seed(pool: &MySqlPool) {
     let stmts = [
+        "CREATE TABLE IF NOT EXISTS wa_runtime_config (
+            id VARCHAR(32) PRIMARY KEY,
+            engine_url VARCHAR(255) NULL,
+            engine_secret VARCHAR(160) NULL,
+            session_key VARCHAR(160) NULL,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )",
         "CREATE TABLE IF NOT EXISTS wa_sessions (
             id VARCHAR(32) PRIMARY KEY,
             status VARCHAR(32) NOT NULL DEFAULT 'disconnected',
@@ -752,15 +845,7 @@ pub async fn dispatch_message_to_engine(
     cfg: &Config,
     msg_id: &str,
 ) -> Result<Value, String> {
-    if cfg.wa_engine_url.trim().is_empty() {
-        let msg = "WA_ENGINE_URL not configured — message queued safely until engine connects";
-        let _ = sqlx::query("UPDATE wa_messages SET error_reason = ?, updated_at = NOW() WHERE id = ?")
-            .bind(msg)
-            .bind(msg_id)
-            .execute(pool)
-            .await;
-        return Err(msg.to_string());
-    }
+    let resolved = resolve_wa_config(pool, cfg).await;
 
     let row: Option<(String, String, String, Option<String>, i32, i32)> = sqlx::query_as(
         "SELECT phone, msg_type, body, media_url, attempts, max_attempts FROM wa_messages WHERE id = ? LIMIT 1",
@@ -774,9 +859,9 @@ pub async fn dispatch_message_to_engine(
         return Err("Message not found".to_string());
     };
 
-    let url = format!("{}/send", cfg.wa_engine_url.trim_end_matches('/'));
+    let url = format!("{}/send", resolved.engine_url.trim_end_matches('/'));
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(6))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -787,8 +872,8 @@ pub async fn dispatch_message_to_engine(
         "body": body,
         "media_url": media_url,
     }));
-    if !cfg.wa_engine_secret.is_empty() {
-        req = req.header("X-WA-Engine-Secret", &cfg.wa_engine_secret);
+    if !resolved.engine_secret.is_empty() {
+        req = req.header("X-WA-Engine-Secret", &resolved.engine_secret);
     }
 
     match req.send().await {

@@ -257,6 +257,27 @@ pub async fn login(
     })))
 }
 
+pub async fn refresh_token(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let claims = verify_token(&headers, &state.config.jwt_secret)?;
+    let exp = (Utc::now() + Duration::hours(state.config.jwt_ttl_hours)).timestamp() as usize;
+    let new_claims = Claims {
+        sub: claims.sub,
+        email: claims.email,
+        role: claims.role,
+        exp,
+    };
+    let token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &new_claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .map_err(db_err)?;
+    Ok(Json(json!({ "token": token, "exp": exp })))
+}
+
 #[derive(Deserialize)]
 pub struct ChangePasswordRequest {
     pub current_password: String,
