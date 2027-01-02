@@ -102,3 +102,27 @@ CREATE TABLE IF NOT EXISTS wa_suppressions (
   source VARCHAR(64) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS wa_runtime_config (
+  id VARCHAR(32) PRIMARY KEY,
+  engine_url VARCHAR(255) NULL,
+  engine_secret VARCHAR(160) NULL,
+  session_key VARCHAR(160) NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS wa_kv_store (
+  session_id VARCHAR(32) NOT NULL,
+  namespace VARCHAR(48) NOT NULL,
+  entry_key VARCHAR(255) NOT NULL,
+  value_enc LONGTEXT NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (session_id, namespace, entry_key)
+);
+
+CREATE TABLE IF NOT EXISTS wa_instance_lock (
+  session_id VARCHAR(32) PRIMARY KEY,
+  instance_id VARCHAR(120) NOT NULL,
+  lease_until TIMESTAMP NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

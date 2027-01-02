@@ -120,7 +120,9 @@ pub async fn get_summary(
     });
 
     Ok(Json(json!({
-        "engine_configured": !state.config.wa_engine_url.is_empty(),
+        "engine_configured": true,
+        "engine_mode": "embedded",
+        "session_store": "tidb",
         "status": status,
         "phone_number": phone_number,
         "display_name": display_name,
@@ -162,7 +164,9 @@ pub async fn get_session(
         "SELECT status, phone_number, display_name, profile_photo_url, device_name, battery_pct, \
          qr_data, pairing_code, CAST(last_seen_at AS CHAR) AS last_seen_at, \
          CAST(session_expires_at AS CHAR) AS session_expires_at, last_error, \
-         CASE WHEN encrypted_state IS NOT NULL AND encrypted_state != '' THEN 1 ELSE 0 END AS has_saved_state \
+         CASE WHEN (encrypted_state IS NOT NULL AND encrypted_state != '') \
+           OR EXISTS (SELECT 1 FROM wa_kv_store WHERE session_id = 'primary' AND namespace = 'device' LIMIT 1) \
+           THEN 1 ELSE 0 END AS has_saved_state \
          FROM wa_sessions WHERE id = 'primary' LIMIT 1",
     )
     .fetch_optional(pool)
@@ -171,14 +175,18 @@ pub async fn get_session(
 
     let Some(s) = row else {
         return Ok(Json(json!({
-            "engine_configured": !state.config.wa_engine_url.is_empty(),
+            "engine_configured": true,
+            "engine_mode": "embedded",
+            "session_store": "tidb",
             "status": "disconnected",
             "has_saved_state": false,
         })));
     };
 
     Ok(Json(json!({
-        "engine_configured": !state.config.wa_engine_url.is_empty(),
+        "engine_configured": true,
+        "engine_mode": "embedded",
+        "session_store": "tidb",
         "status": s.status,
         "phone_number": s.phone_number,
         "display_name": s.display_name,
@@ -245,7 +253,7 @@ pub async fn request_qr(
     let pool = require_pool(&state)?;
     let qr_svg = state
         .wa_engine
-        .start_qr_pairing(pool.clone())
+        .start_qr_pairing(pool.clone(), &state.config)
         .await
         .map_err(|msg| {
             (
@@ -272,7 +280,7 @@ pub async fn request_pairing_code(
     let norm = normalize_wa_phone(&body.phone_number);
     let code = state
         .wa_engine
-        .start_pairing_code(pool.clone(), norm.clone())
+        .start_pairing_code(pool.clone(), &state.config, norm.clone())
         .await
         .map_err(|msg| {
             (
@@ -292,7 +300,7 @@ pub async fn reconnect_session(
     let pool = require_pool(&state)?;
     let qr_svg = state
         .wa_engine
-        .start_qr_pairing(pool.clone())
+        .start_qr_pairing(pool.clone(), &state.config)
         .await
         .map_err(|msg| {
             (
@@ -310,7 +318,7 @@ pub async fn logout_session(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let claims = verify_owner_admin(&headers, &state.config.jwt_secret)?;
     let pool = require_pool(&state)?;
-    state.wa_engine.logout(pool).await;
+    state.wa_engine.logout(pool, &state.config.instance_id).await;
     write_wa_audit(pool, &claims, "wa_logout", "whatsapp/session", json!({})).await;
     Ok(Json(json!({ "logged_out": true })))
 }

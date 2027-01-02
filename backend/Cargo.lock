@@ -1492,8 +1492,10 @@ name = "khandani-backend"
 version = "1.0.0"
 dependencies = [
  "argon2",
+ "async-trait",
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "dotenvy",
  "futures-util",

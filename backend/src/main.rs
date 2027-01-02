@@ -62,6 +62,8 @@ async fn main() {
 
     let cfg = Config::from_env();
 
+    let wa_engine = Arc::new(services::wa_engine::WaEngineManager::new());
+
     let pool = match MySqlPoolOptions::new()
         .max_connections(cfg.db_max_connections)
         .connect_lazy(&cfg.database_url)
@@ -69,8 +71,11 @@ async fn main() {
         Ok(p) => {
             info!("Configured TiDB/MySQL lazy pool (max {} connections)", cfg.db_max_connections);
             let p_seed = p.clone();
+            let wa_boot = wa_engine.clone();
+            let cfg_boot = cfg.clone();
             tokio::spawn(async move {
                 services::seed::run_seed_if_connected(&p_seed).await;
+                wa_boot.try_auto_restore_on_boot(p_seed, cfg_boot).await;
             });
             services::jobs::spawn_jobs_worker(p.clone());
             Some(p)
@@ -81,6 +86,10 @@ async fn main() {
         }
     };
 
+    let shutdown_pool = pool.clone();
+    let shutdown_wa = wa_engine.clone();
+    let shutdown_instance = cfg.instance_id.clone();
+
     let state = AppState {
         config: cfg.clone(),
         pool,
@@ -89,7 +98,7 @@ async fn main() {
         http_client: reqwest::Client::new(),
         b2_auth_cache: Arc::new(tokio::sync::RwLock::new(None)),
         bootstrap_cache: Arc::new(tokio::sync::RwLock::new(None)),
-        wa_engine: Arc::new(services::wa_engine::WaEngineManager::new()),
+        wa_engine,
     };
 
     let origins: Vec<HeaderValue> = cfg
@@ -274,5 +283,33 @@ async fn main() {
     );
 
     let listener = tokio::net::TcpListener::bind(addr).await.expect("Bind failed");
-    axum::serve(listener, app).await.expect("Server error");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let ctrl_c = async {
+                let _ = tokio::signal::ctrl_c().await;
+            };
+            #[cfg(unix)]
+            let terminate = async {
+                if let Ok(mut sig) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    sig.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            #[cfg(not(unix))]
+            let terminate = std::future::pending::<()>();
+
+            tokio::select! {
+                _ = ctrl_c => {},
+                _ = terminate => {},
+            }
+
+            if let Some(p) = shutdown_pool {
+                shutdown_wa.graceful_shutdown(&p, &shutdown_instance).await;
+            }
+        })
+        .await
+        .expect("Server error");
 }
