@@ -69,9 +69,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     });
 
     if (res.status === 401 && path !== '/admin/login') {
-      useAuthStore.getState().logout();
-      toast.error('Session expired. Please sign in again.');
-      throw new ApiError(401, 'UNAUTHORIZED', 'Unauthorized');
+      // Do NOT auto-logout immediately and destroy page/drafts.
+      // Open in-place re-login modal so the user can refresh their token and resume.
+      const store = useAuthStore.getState();
+      if (!store.sessionExpired) {
+        store.setSessionExpired(true);
+      }
+      throw new ApiError(401, 'UNAUTHORIZED', 'Unauthorized — please re-authenticate');
     }
 
     const data = await res.json().catch(() => null);
@@ -85,14 +89,16 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     }
     return data as T;
   } catch (err: unknown) {
-    if (
-      typeof err === 'object' &&
-      err !== null &&
-      'status' in err &&
-      (err as { status: number }).status === 401 &&
-      path !== '/admin/login'
-    ) {
-      useAuthStore.getState().logout();
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? (err as { status: number }).status
+        : 0;
+    if (status === 401 && path !== '/admin/login') {
+      const store = useAuthStore.getState();
+      if (!store.sessionExpired) {
+        store.setSessionExpired(true);
+      }
+      throw err;
     }
     const message = err instanceof Error ? err.message : 'Request failed.';
     if (!options.silent) toast.error(message);

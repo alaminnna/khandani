@@ -36,6 +36,7 @@ import { useLangStore } from '@/stores/langStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { CommandPalette } from '@/components/CommandPalette';
 import { ForcePasswordModal } from '@/components/ForcePasswordModal';
+import { SessionExpiredModal } from '@/components/SessionExpiredModal';
 import { NotificationsDrawer } from '@/components/NotificationsDrawer';
 
 interface NavItem {
@@ -548,6 +549,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
       {/* Forced Password Change Modal (when owner logs in with seed default password) */}
       <ForcePasswordModal />
+
+      {/* Graceful 401 Re-authentication Modal (preserves current page/drafts) */}
+      <SessionExpiredModal />
     </div>
   );
 }

@@ -3,12 +3,12 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use jsonwebtoken::{decode, DecodingKey, Validation};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
+    routes::admin::{require_owner, verify_token, Claims},
     services::whatsapp::{
         build_order_template_vars, compute_rate_limit, compute_risk_score,
         dispatch_message_to_engine, is_opt_in_command, is_opt_out_command,
@@ -19,50 +19,12 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
-struct Claims {
-    sub: String,
-    email: String,
-    role: String,
-    name: String,
-    exp: usize,
-}
-
 fn verify_admin(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
-    let auth = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let token = auth.strip_prefix("Bearer ").unwrap_or("");
-    if token.is_empty() {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": { "code": "UNAUTHORIZED", "message": "Missing bearer token" } })),
-        ));
-    }
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(jwt_secret.as_bytes()),
-        &Validation::default(),
-    )
-    .map(|d| d.claims)
-    .map_err(|_| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": { "code": "INVALID_TOKEN", "message": "Invalid or expired token" } })),
-        )
-    })
+    verify_token(headers, jwt_secret)
 }
 
 fn verify_owner_admin(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
-    let c = verify_admin(headers, jwt_secret)?;
-    if c.role != "owner" {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": { "code": "FORBIDDEN", "message": "Owner role required" } })),
-        ));
-    }
-    Ok(c)
+    require_owner(headers, jwt_secret)
 }
 
 fn db_err<E: std::fmt::Display>(e: E) -> (StatusCode, Json<Value>) {
@@ -1292,4 +1254,41 @@ pub async fn engine_webhook(
     }
 
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use jsonwebtoken::{encode, EncodingKey, Header};
+
+    #[test]
+    fn whatsapp_auth_accepts_admin_claims_without_name_field() {
+        let secret = "unit-test-jwt-secret";
+        let claims = Claims {
+            sub: "user-1".to_string(),
+            email: "owner@khandanifood.bd".to_string(),
+            role: "owner".to_string(),
+            exp: (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp() as usize,
+        };
+        let token = encode(
+            &Header::default(),
+            &claims,
+            &EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+
+        let decoded = verify_admin(&headers, secret).expect("verify_admin must accept admin::Claims");
+        assert_eq!(decoded.email, "owner@khandanifood.bd");
+        assert_eq!(decoded.role, "owner");
+
+        let owner = verify_owner_admin(&headers, secret).expect("verify_owner_admin must accept owner");
+        assert_eq!(owner.role, "owner");
+    }
 }

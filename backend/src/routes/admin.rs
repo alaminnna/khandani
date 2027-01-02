@@ -22,7 +22,7 @@ pub struct Claims {
     pub exp: usize,
 }
 
-fn verify_token(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
+pub fn verify_token(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
     let auth = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -48,7 +48,7 @@ fn verify_token(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (Status
     })
 }
 
-fn require_owner(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
+pub fn require_owner(headers: &HeaderMap, jwt_secret: &str) -> Result<Claims, (StatusCode, Json<Value>)> {
     let claims = verify_token(headers, jwt_secret)?;
     if claims.role != "owner" {
         return Err((
